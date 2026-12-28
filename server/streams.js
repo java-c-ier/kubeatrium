@@ -75,25 +75,38 @@ export async function streamExec(ws, params) {
   } catch (err) {
     sendControl(ws, { type: 'error', message: describeError(err).message });
     ws.close();
+    throw err; // the audit log records it
   }
 }
 
 const forwards = new Map();
 
-export function listPortForwards() {
-  return [...forwards.values()].map(publicForward);
+export function listPortForwards(allowed) {
+  return [...forwards.values()].filter(allowed).map(publicForward);
+}
+
+export function getPortForward(id) {
+  const fwd = forwards.get(id);
+  if (!fwd) throw httpError(404, 'Port forward not found');
+  return fwd;
 }
 
 // Listens on 127.0.0.1:localPort and tunnels every connection to the pod (or a ready pod behind the service).
-export async function startPortForward({ context, namespace, kind, name, port, localPort }) {
+export async function startPortForward({ context, namespace, kind, name, port, localPort }, owner) {
   const { kc } = configFor(context);
   const target = await resolveTarget(kc, namespace, kind, name, Number(port));
   const pf = new PortForward(kc);
-  const fwd = { id: randomUUID(), context, namespace, kind, name, port: Number(port), targetPort: target.port, localPort: 0, connections: 0, lastError: null };
+  const fwd = { id: randomUUID(), owner, context, namespace, kind, name, port: Number(port), targetPort: target.port, localPort: 0, connections: 0, lastError: null };
+
+  const sockets = new Set();
 
   const server = net.createServer(async (socket) => {
     fwd.connections++;
-    socket.on('close', () => fwd.connections--);
+    sockets.add(socket);
+    socket.on('close', () => {
+      fwd.connections--;
+      sockets.delete(socket);
+    });
     socket.on('error', () => socket.destroy());
     try {
       const podName = kind === 'services' ? (await resolveTarget(kc, namespace, kind, name, Number(port))).pod : target.pod;
@@ -107,14 +120,16 @@ export async function startPortForward({ context, namespace, kind, name, port, l
 
   fwd.localPort = await listenWithFallback(server, Number(localPort) || target.port);
   fwd.server = server;
+  fwd.sockets = sockets;
   forwards.set(fwd.id, fwd);
   return publicForward(fwd);
 }
 
 export function stopPortForward(id) {
-  const fwd = forwards.get(id);
-  if (!fwd) throw httpError(404, 'Port forward not found');
+  const fwd = getPortForward(id);
   fwd.server.close();
+  // close() only refuses new connections; revoked access has to end the open ones too.
+  for (const socket of fwd.sockets) socket.destroy();
   forwards.delete(id);
 }
 
@@ -163,7 +178,7 @@ export function listenWithFallback(server, preferred, host = '127.0.0.1', attemp
   });
 }
 
-function publicForward({ server, ...rest }) {
+function publicForward({ server, sockets, owner, ...rest }) {
   return rest;
 }
 

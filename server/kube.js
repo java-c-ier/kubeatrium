@@ -1,42 +1,89 @@
-import { KubeConfig, KubernetesObjectApi, PatchStrategy } from '@kubernetes/client-node';
-import { KINDS } from '../shared/kinds.js';
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { homedir } from 'node:os';
+import { HttpMethod, KubeConfig, KubernetesObjectApi, PatchStrategy, RequestContext } from '@kubernetes/client-node';
+import { fetch } from 'undici';
+import { LAST_APPLIED, changedFields, editable, isMap, patchBetween } from '../shared/edit.js';
+import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 
-const LAST_APPLIED = 'kubectl.kubernetes.io/last-applied-configuration';
+const KUBE_DIR = path.join(homedir(), '.kube');
+const MAX_CONFIG_BYTES = 1024 * 1024;
 
-let base = loadBase();
+let contexts = loadContexts(); // Map: context id -> { kc, name, file, current }
 const clients = new Map();
+let hidden = new Set(); // context ids an administrator hid from kubeglass
 
-function loadBase() {
-  const kc = new KubeConfig();
-  kc.loadFromDefault();
-  return kc;
+// Contexts from the main kubeconfig ($KUBECONFIG or ~/.kube/config) and from every other config file in ~/.kube.
+// Files are never merged: two of them often use the same names for different clusters, and one would hide the other.
+// Main contexts keep their name as id. Others always get "name [file]", so an id, and any access rule that names it,
+// can never start meaning a different cluster because a file was added.
+function loadContexts() {
+  const main = (process.env.KUBECONFIG?.split(path.delimiter).filter(Boolean) || [path.join(KUBE_DIR, 'config')]).filter(existsSync);
+  const others = otherConfigs(main.map((f) => realpathSync(f)));
+  const found = new Map();
+  if (main.length || !others.length) {
+    const kc = new KubeConfig();
+    kc.loadFromDefault();
+    addContexts(found, kc, main.length ? path.basename(main[0]) : null, true);
+  }
+  for (const { kc, file } of others) addContexts(found, kc, file, false);
+  return found;
+}
+
+function otherConfigs(skip) {
+  if (!existsSync(KUBE_DIR)) return [];
+  return readdirSync(KUBE_DIR).sort().flatMap((file) => {
+    const full = path.join(KUBE_DIR, file);
+    try {
+      const info = statSync(full);
+      if (file.startsWith('.') || !info.isFile() || info.size > MAX_CONFIG_BYTES || skip.includes(realpathSync(full))) return [];
+      const kc = new KubeConfig();
+      kc.loadFromFile(full);
+      return [{ kc, file }];
+    } catch {
+      console.warn(`kubeglass: skipped ~/.kube/${file}, it is not a readable kubeconfig`); // no details: they could quote credentials
+      return [];
+    }
+  });
+}
+
+function addContexts(found, kc, file, isMain) {
+  for (const { name, cluster } of kc.getContexts()) {
+    if (!kc.getCluster(cluster)?.server) continue; // leftovers without a cluster to connect to
+    found.set(isMain ? name : `${name} [${file}]`, { kc, name, file, current: isMain && name === kc.getCurrentContext() });
+  }
 }
 
 export function reloadKubeconfig() {
-  base = loadBase();
+  contexts = loadContexts();
   clients.clear();
 }
 
-export function listContexts() {
-  const current = base.getCurrentContext();
-  return base.getContexts().map((c) => ({
-    name: c.name,
-    cluster: c.cluster,
-    user: c.user,
-    namespace: c.namespace || null,
-    server: base.getCluster(c.cluster)?.server || null,
-    current: c.name === current,
-  }));
+export function setHiddenContexts(ids) {
+  hidden = new Set(ids);
+}
+
+export const hasContext = (id) => contexts.has(id) && !hidden.has(id);
+
+export const listContexts = () => allContexts().filter((c) => !c.hidden);
+
+export function allContexts() {
+  return [...contexts].map(([id, { kc, name, file, current }]) => {
+    const c = kc.getContextObject(name);
+    return { name: id, cluster: c.cluster, user: c.user, namespace: c.namespace || null, server: kc.getCluster(c.cluster).server, file, current, hidden: hidden.has(id) };
+  });
 }
 
 // A KubeConfig bound to one context. Each context gets its own instance so concurrent requests never race on setCurrentContext.
 export function configFor(context) {
-  if (!base.getContextObject(context)) throw httpError(404, `Unknown context "${context}"`);
+  const source = contexts.get(context);
+  if (!source) throw httpError(404, `Unknown context "${context}"`);
+  if (hidden.has(context)) throw httpError(404, 'This cluster is hidden in kubeglass. An administrator can show it again.');
   let entry = clients.get(context);
   if (!entry) {
+    const { clusters, users, contexts: all } = source.kc;
     const kc = new KubeConfig();
-    kc.loadFromDefault();
-    kc.setCurrentContext(context);
+    kc.loadFromOptions({ clusters, users, contexts: all, currentContext: source.name });
     entry = { kc, objects: kc.makeApiClient(KubernetesObjectApi) };
     clients.set(context, entry);
   }
@@ -44,27 +91,43 @@ export function configFor(context) {
 }
 
 export function kindDef(key) {
-  const def = KINDS[key];
+  const def = Object.hasOwn(KINDS, key) && KINDS[key];
   if (!def) throw httpError(400, `Unknown resource kind "${key}"`);
   return def;
 }
 
-export async function listResources(context, key, { namespace, labelSelector, fieldSelector } = {}) {
+// `namespaces` is the list the caller may see, or undefined for the whole cluster.
+export async function listResources(context, key, { namespaces, labelSelector, fieldSelector } = {}) {
   const def = kindDef(key);
-  const ns = def.namespaced ? namespace || undefined : undefined;
-  const res = await configFor(context).objects.list(def.apiVersion, def.kind, ns, undefined, undefined, undefined, fieldSelector, labelSelector);
-  return res.items.map((item) => slim({ ...item, apiVersion: def.apiVersion, kind: def.kind }, true));
+  const { objects } = configFor(context);
+  if (key === 'namespaces' && namespaces) return listNamespacesByName(context, namespaces);
+  const list = (ns) => objects.list(def.apiVersion, def.kind, ns, undefined, undefined, undefined, fieldSelector, labelSelector);
+  const results = await Promise.all((namespaces || [undefined]).map(list));
+  return results.flatMap((res) => res.items).map((item) => listItem(key, slim({ ...item, apiVersion: def.apiVersion, kind: def.kind }, true)));
+}
+
+async function listNamespacesByName(context, names) {
+  const found = await Promise.all(names.map((name) => readResource(context, 'namespaces', undefined, name).catch((err) => {
+    if (err.code === 404) return null; // allowed by a rule, but not in this cluster
+    throw err;
+  })));
+  return found.filter(Boolean);
 }
 
 // Cheap per-kind counts: list with limit=1 and read remainingItemCount instead of downloading everything.
-export async function countResources(context, namespace) {
+// `namespacesFor(kind)` returns the namespaces to count (undefined = all) and throws when the kind is off limits.
+export async function countResources(context, namespacesFor) {
   const { objects } = configFor(context);
   const entries = await Promise.all(
     Object.entries(KINDS).map(async ([key, def]) => {
-      const ns = def.namespaced ? namespace || undefined : undefined;
       try {
-        const res = await objects.list(def.apiVersion, def.kind, ns, undefined, undefined, undefined, undefined, undefined, 1);
-        return [key, res.items.length + (res.metadata?.remainingItemCount || 0)];
+        const namespaces = namespacesFor(key);
+        if (key === 'namespaces' && namespaces) return [key, namespaces.length];
+        const counts = await Promise.all((namespaces || [undefined]).map(async (ns) => {
+          const res = await objects.list(def.apiVersion, def.kind, ns, undefined, undefined, undefined, undefined, undefined, 1);
+          return res.items.length + (res.metadata?.remainingItemCount || 0);
+        }));
+        return [key, counts.reduce((a, b) => a + b, 0)];
       } catch {
         return [key, null];
       }
@@ -76,7 +139,7 @@ export async function countResources(context, namespace) {
 export async function readResource(context, key, namespace, name) {
   const def = kindDef(key);
   const obj = await configFor(context).objects.read(spec(def, namespace, name));
-  return slim(obj, false);
+  return slim(obj, key === 'secrets'); // kubectl's annotation repeats a secret's values in plain sight
 }
 
 export async function deleteResource(context, key, namespace, name) {
@@ -92,8 +155,94 @@ export async function scaleResource(context, key, namespace, name, replicas) {
 // Same patch `kubectl rollout restart` sends.
 export async function restartResource(context, key, namespace, name) {
   const def = kindDef(key);
-  const annotations = { 'kubectl.kubernetes.io/restartedAt': new Date().toISOString() };
-  await mergePatch(context, { ...spec(def, namespace, name), spec: { template: { metadata: { annotations } } } });
+  await mergePatch(context, { ...spec(def, namespace, name), spec: restartSpec() });
+}
+
+const restartSpec = () => ({ template: { metadata: { annotations: { 'kubectl.kubernetes.io/restartedAt': new Date().toISOString() } } } });
+
+// The workloads whose pods read this ConfigMap or Secret, as [{ key, name }]. Running pods keep the old values until restarted.
+export async function workloadsUsing(context, key, namespace, name) {
+  const { objects } = configFor(context);
+  const lists = await Promise.all([...RESTARTABLE].map(async (kind) => {
+    const { items } = await objects.list(KINDS[kind].apiVersion, KINDS[kind].kind, namespace);
+    return items.filter((w) => references(w.spec.template.spec, key).includes(name)).map((w) => ({ key: kind, name: w.metadata.name }));
+  }));
+  return lists.flat();
+}
+
+function references(pod, key) {
+  const [ref, keyRef, volume, volumeName] = key === 'secrets' ? ['secretRef', 'secretKeyRef', 'secret', 'secretName'] : ['configMapRef', 'configMapKeyRef', 'configMap', 'name'];
+  const containers = [...(pod.containers || []), ...(pod.initContainers || [])];
+  const volumes = pod.volumes || [];
+  return [
+    ...containers.flatMap((c) => c.envFrom || []).map((e) => e[ref]?.name),
+    ...containers.flatMap((c) => c.env || []).map((e) => e.valueFrom?.[keyRef]?.name),
+    ...volumes.map((v) => v[volume]?.[volumeName]),
+    ...volumes.flatMap((v) => v.projected?.sources || []).map((s) => s[volume]?.name),
+  ];
+}
+
+const EDIT_TRIES = 3;
+const EDIT_TIMEOUT_MS = 30000;
+
+// The object as the cluster has it. The typed client drops fields newer than itself, and an edit would then remove them.
+export async function readForEdit(context, key, namespace, name) {
+  const obj = await rawRequest(context, 'GET', key, namespace, name);
+  return { object: editable(obj), uid: obj.metadata.uid };
+}
+
+// Turns an edit into the smallest patch, refusing what an edit cannot change. Returns { patch, changed }.
+export function planEdit(key, namespace, name, { original, edited } = {}) {
+  const def = kindDef(key);
+  if (![original, edited].every((o) => isMap(o) && isMap(o.metadata))) throw httpError(400, 'The edit must be one object with metadata');
+  const patch = patchBetween(original, edited);
+  const { metadata: m } = edited;
+  if (edited.apiVersion !== def.apiVersion || edited.kind !== def.kind || m.name !== name || (m.namespace ?? undefined) !== namespace || 'apiVersion' in patch || 'kind' in patch || 'name' in (patch.metadata || {}) || 'namespace' in (patch.metadata || {})) {
+    throw httpError(400, 'apiVersion, kind, name and namespace cannot be changed. Create a new resource instead.');
+  }
+  if (!Object.keys(patch).length) throw httpError(400, 'Nothing to save: no field has a different value.');
+  return { patch, changed: changedFields(patch, original) };
+}
+
+// Applies the patch unless someone changed the same fields since `original` was read. Other changes, such as a controller
+// updating the object meanwhile, are kept. `resourceVersion` closes the gap between this check and the write.
+// Workloads always roll out new pods: a changed template does that by itself, anything else gets a restart in the same write.
+export async function editResource(context, key, namespace, name, patch, { original, uid }) {
+  const restart = RESTARTABLE.has(key) && !('template' in (patch.spec ?? {})) && (patch.spec === undefined || isMap(patch.spec));
+  const change = restart ? { ...patch, spec: { ...patch.spec, ...restartSpec() } } : patch;
+  for (let attempt = 1; ; attempt++) {
+    const live = await rawRequest(context, 'GET', key, namespace, name);
+    if (live.metadata.uid !== uid) throw httpError(409, `${name} was deleted and created again since you opened it. Open it again before editing.`);
+    const stale = changedFields(patch, editable(original), editable(live));
+    if (stale.length) throw httpError(409, `Someone else changed ${stale.slice(0, 5).join(', ')} since you opened this. Copy your changes, cancel, and edit again.`);
+    try {
+      const { resourceVersion } = live.metadata;
+      return await rawRequest(context, 'PATCH', key, namespace, name, { ...change, metadata: { ...change.metadata, resourceVersion } });
+    } catch (err) {
+      if (err.status !== 409 || attempt === EDIT_TRIES) throw err;
+    }
+  }
+}
+
+async function rawRequest(context, method, key, namespace, name, patch) {
+  const { kc } = configFor(context);
+  const def = kindDef(key);
+  const root = def.apiVersion.includes('/') ? 'apis' : 'api';
+  const parts = [root, def.apiVersion, ...(def.namespaced ? ['namespaces', namespace] : []), def.plural || key, name];
+  // Strict: a misspelled field is an error instead of being ignored.
+  const url = `${kc.getCurrentCluster().server.replace(/\/$/, '')}/${parts.join('/')}${patch ? '?fieldValidation=Strict&fieldManager=kubeglass' : ''}`;
+  const request = new RequestContext(url, HttpMethod[method]);
+  await kc.applySecurityAuthentication(request);
+  const res = await fetch(url, {
+    method,
+    headers: { ...request.getHeaders(), Accept: 'application/json', ...(patch && { 'Content-Type': PatchStrategy.MergePatch }) },
+    body: patch && JSON.stringify(patch),
+    dispatcher: request.getDispatcher(),
+    signal: AbortSignal.timeout(EDIT_TIMEOUT_MS),
+  });
+  const text = await res.text();
+  if (!res.ok) throw httpError(res.status, apiMessage(text)?.slice(0, 2000) || res.statusText);
+  return JSON.parse(text);
 }
 
 export function httpError(status, message) {
@@ -135,11 +284,37 @@ function spec(def, namespace, name) {
   return { apiVersion: def.apiVersion, kind: def.kind, metadata };
 }
 
-function slim(obj, forList) {
+// Lists carry only what tables show. The details panel reads the full object on its own.
+function listItem(key, obj) {
+  const { metadata: m, spec, status } = obj;
+  if (key === 'secrets' || key === 'configmaps') return withoutValues(obj);
+  if (key === 'pods') {
+    const containers = (list) => list?.map(({ name, ready, restartCount, state }) => ({ name, ready, restartCount, state }));
+    return {
+      ...obj,
+      metadata: { name: m.name, namespace: m.namespace, uid: m.uid, creationTimestamp: m.creationTimestamp, deletionTimestamp: m.deletionTimestamp, labels: m.labels, ownerReferences: m.ownerReferences },
+      spec: { nodeName: spec.nodeName, containers: spec.containers.map(({ name, resources }) => ({ name, resources })) },
+      status: { phase: status?.phase, reason: status?.reason, podIP: status?.podIP, containerStatuses: containers(status?.containerStatuses), initContainerStatuses: containers(status?.initContainerStatuses) },
+    };
+  }
+  if (key === 'nodes') return { ...obj, status: { ...status, images: undefined } };
+  if (spec?.template || spec?.jobTemplate) return { ...obj, spec: { ...spec, template: undefined, jobTemplate: undefined } };
+  return obj;
+}
+
+// Keeps the keys (the UI lists them) but drops the values. kubectl's annotation repeats them in plain sight.
+export function withoutValues(obj) {
+  const annotations = { ...obj.metadata.annotations };
+  delete annotations[LAST_APPLIED];
+  const keysOf = (map) => map && Object.fromEntries(Object.keys(map).map((k) => [k, null]));
+  return { ...obj, metadata: { ...obj.metadata, annotations }, data: keysOf(obj.data), binaryData: keysOf(obj.binaryData) };
+}
+
+function slim(obj, dropLastApplied) {
   if (!obj?.metadata) return obj;
   const metadata = { ...obj.metadata };
   delete metadata.managedFields;
-  if (forList && metadata.annotations?.[LAST_APPLIED]) {
+  if (dropLastApplied && metadata.annotations?.[LAST_APPLIED]) {
     metadata.annotations = { ...metadata.annotations };
     delete metadata.annotations[LAST_APPLIED];
   }

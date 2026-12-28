@@ -23,26 +23,30 @@ export async function metricsHistory(context, target) {
 }
 
 // All series whose key starts with prefix, e.g. "namespace/" for every namespace at once.
-export async function metricsHistoryByPrefix(context, prefix) {
+export async function metricsHistoryByPrefix(context, prefix, allowed) {
   const s = await samplerFor(context);
   const series = {};
-  for (const [key, points] of s.history) if (key.startsWith(prefix)) series[key.slice(prefix.length)] = points;
+  for (const [key, points] of s.history) if (key.startsWith(prefix) && allowed(key)) series[key.slice(prefix.length)] = points;
   return { intervalMs: SAMPLE_MS, series };
 }
 
 async function samplerFor(context) {
+  configFor(context); // refuses clusters that are gone, also when a sampler still runs
   let s = samplers.get(context);
   if (!s) {
     s = { latest: emptySnapshot(), history: new Map(), lastRequest: Date.now(), podsForbidden: false };
     samplers.set(context, s);
+    const stop = () => {
+      clearInterval(s.timer);
+      samplers.delete(context);
+    };
     s.ready = sample(context, s);
     s.timer = setInterval(() => {
       if (Date.now() - s.lastRequest > IDLE_STOP_MS) {
-        clearInterval(s.timer);
-        samplers.delete(context);
+        stop();
         return;
       }
-      sample(context, s);
+      sample(context, s).catch(stop); // the cluster was hidden meanwhile
     }, SAMPLE_MS);
   }
   s.lastRequest = Date.now();
