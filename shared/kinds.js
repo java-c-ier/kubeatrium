@@ -1,4 +1,5 @@
 // Resource kinds kubeglass knows about. Shared by the server (validation) and the UI (sidebar, kubectl hints).
+// `plural` is the name in API addresses, where it differs from the key.
 export const KINDS = {
   nodes: { apiVersion: 'v1', kind: 'Node', namespaced: false, label: 'Nodes', group: 'Cluster', kubectl: 'node' },
   namespaces: { apiVersion: 'v1', kind: 'Namespace', namespaced: false, label: 'Namespaces', group: 'Cluster', kubectl: 'namespace' },
@@ -14,13 +15,13 @@ export const KINDS = {
 
   configmaps: { apiVersion: 'v1', kind: 'ConfigMap', namespaced: true, label: 'ConfigMaps', group: 'Config', kubectl: 'configmap' },
   secrets: { apiVersion: 'v1', kind: 'Secret', namespaced: true, label: 'Secrets', group: 'Config', kubectl: 'secret' },
-  hpas: { apiVersion: 'autoscaling/v2', kind: 'HorizontalPodAutoscaler', namespaced: true, label: 'HPA', group: 'Config', kubectl: 'hpa' },
+  hpas: { apiVersion: 'autoscaling/v2', kind: 'HorizontalPodAutoscaler', namespaced: true, label: 'HPA', group: 'Config', kubectl: 'hpa', plural: 'horizontalpodautoscalers' },
 
   services: { apiVersion: 'v1', kind: 'Service', namespaced: true, label: 'Services', group: 'Network', kubectl: 'service' },
   ingresses: { apiVersion: 'networking.k8s.io/v1', kind: 'Ingress', namespaced: true, label: 'Ingresses', group: 'Network', kubectl: 'ingress' },
 
-  pvcs: { apiVersion: 'v1', kind: 'PersistentVolumeClaim', namespaced: true, label: 'Persistent Volume Claims', group: 'Storage', kubectl: 'pvc' },
-  pvs: { apiVersion: 'v1', kind: 'PersistentVolume', namespaced: false, label: 'Persistent Volumes', group: 'Storage', kubectl: 'pv' },
+  pvcs: { apiVersion: 'v1', kind: 'PersistentVolumeClaim', namespaced: true, label: 'Persistent Volume Claims', group: 'Storage', kubectl: 'pvc', plural: 'persistentvolumeclaims' },
+  pvs: { apiVersion: 'v1', kind: 'PersistentVolume', namespaced: false, label: 'Persistent Volumes', group: 'Storage', kubectl: 'pv', plural: 'persistentvolumes' },
   storageclasses: { apiVersion: 'storage.k8s.io/v1', kind: 'StorageClass', namespaced: false, label: 'Storage Classes', group: 'Storage', kubectl: 'storageclass' },
 };
 
@@ -28,3 +29,6 @@ export const KIND_BY_NAME = Object.fromEntries(Object.entries(KINDS).map(([key, 
 
 export const SCALABLE = new Set(['deployments', 'statefulsets']);
 export const RESTARTABLE = new Set(['deployments', 'statefulsets', 'daemonsets']);
+
+// Offered by the command palette, in display order.
+export const SEARCHABLE_KINDS = ['pods', 'deployments', 'statefulsets', 'daemonsets', 'services', 'ingresses', 'configmaps', 'secrets', 'cronjobs'];
