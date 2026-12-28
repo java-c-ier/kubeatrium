@@ -1,28 +1,46 @@
 import { useEffect, useState } from 'react';
-import { dump } from 'js-yaml';
-import { ArrowRightLeft, Bell, Code, Copy, Eye, EyeOff, FileText, History, Info, RotateCw, Scale, SquareTerminal, Terminal, Trash2, TriangleAlert, X } from 'lucide-react';
+import { ArrowRightLeft, Bell, Code, Copy, Eye, EyeOff, FileText, History, Info, Pencil, RotateCw, Scale, SquareTerminal, Terminal, Trash2, TriangleAlert, X } from 'lucide-react';
 import { KIND_ICONS } from '../icons.js';
 import { api, resourcePath } from '../api.js';
 import { KINDS, KIND_BY_NAME, RESTARTABLE, SCALABLE } from '../../shared/kinds.js';
 import { COLUMNS, Status, eventTime } from '../columns.jsx';
+import { copyText, toast } from '../toast.jsx';
 import { usePoll } from '../hooks.js';
+import { formatTime } from '../time.js';
 import { age, decodeBase64, kubectl, podStatus, selectorString } from '../util.js';
 import KubectlHint from './KubectlHint.jsx';
 import ErrorBox from './ErrorBox.jsx';
 import UsageSummary from './UsageSummary.jsx';
+import YamlEditor from './YamlEditor.jsx';
+import { mapData, plainSecret, toYaml } from '../yaml.js';
 import { Sparkline, UsageMeter, aggregate, containerResources, fmtCpu, fmtMem, historyPoints, podUsage, useHistory, useMetrics } from '../usage.jsx';
+import { useAccess } from '../access.js';
 import { parseCpu, parseMemory } from '../../shared/quantity.js';
 
 export default function Details({ context, item, actions, refreshSignal }) {
   const def = KINDS[item.kind];
+  const { user, allow, allowList } = useAccess();
+  const may = (action) => allow(item.kind, item.namespace, item.name, action);
+  const [plain, setPlain] = useState(null); // the secret with its values, once an administrator asked for them
+  const [editing, setEditing] = useState(false);
+  const mayEdit = item.kind !== 'events' && (item.kind === 'secrets' ? user.admin : may('edit'));
+  const openTab = async (t) => {
+    if (editing && (t === 'yaml' || !(await actions.mayLeave()))) return;
+    setEditing(false);
+    setTab(t);
+    setPlain(null); // values never reappear on their own when coming back to the tab
+  };
   const [tab, setTab] = useState('overview');
   const { data: obj, error, refresh } = usePoll(() => api(resourcePath(item.kind, item.namespace, item.name), { query: { context } }), [context, item.kind, item.namespace, item.name]);
+  const revealed = isCurrent(plain, obj); // values read before a change are not shown as if they were the new ones
+  const shownObj = item.kind !== 'secrets' ? obj : obj && (revealed ? plainSecret(plain) : maskSecret(obj));
+  const toggleValues = async () => setPlain(revealed ? null : await readSecret(context, obj));
   useEffect(() => {
     if (refreshSignal) refresh();
   }, [refreshSignal, refresh]);
 
   const nsArg = item.namespace ? `-n ${item.namespace}` : '';
-  const tabs = item.kind === 'events' ? ['overview', 'yaml'] : ['overview', 'yaml', 'events', 'kubectl'];
+  const tabs = item.kind === 'events' ? ['overview', 'yaml'] : ['overview', 'yaml', ...(allowList('events', item.namespace) ? ['events'] : []), 'kubectl'];
   const Icon = KIND_ICONS[item.kind];
 
   return (
@@ -34,15 +52,21 @@ export default function Details({ context, item, actions, refreshSignal }) {
           <div className="name" title={item.name}>{item.name}</div>
         </div>
         <div className="drawer-actions">
-          {obj && SCALABLE.has(item.kind) && <button className="btn" onClick={() => actions.scale(item.kind, obj)}><Scale size={14} /> Scale</button>}
-          {obj && RESTARTABLE.has(item.kind) && <button className="btn" onClick={() => actions.restart(item.kind, obj)}><RotateCw size={14} /> Restart</button>}
-          {obj && item.kind !== 'events' && <button className="btn btn-danger" onClick={() => actions.remove(item.kind, obj)}><Trash2 size={14} /> Delete</button>}
+          {!editing && <>
+            {obj && SCALABLE.has(item.kind) && may('scale') && <button className="btn" onClick={() => actions.scale(item.kind, obj)}><Scale size={14} /> Scale</button>}
+            {obj && RESTARTABLE.has(item.kind) && may('restart') && <button className="btn" onClick={() => actions.restart(item.kind, obj)}><RotateCw size={14} /> Restart</button>}
+            {obj && item.kind === 'secrets' && tab === 'yaml' && user.admin && (
+              <button className="btn" onClick={toggleValues}>{revealed ? <EyeOff size={14} /> : <Eye size={14} />} {revealed ? 'Hide' : 'Reveal'}</button>
+            )}
+            {obj && mayEdit && <button className="btn" onClick={() => { openTab('yaml'); setEditing(true); }}><Pencil size={14} /> Edit</button>}
+            {obj && item.kind !== 'events' && may('delete') && <button className="btn btn-danger" onClick={() => actions.remove(item.kind, obj)}><Trash2 size={14} /> Delete</button>}
+          </>}
           <button className="btn-ghost" title="Close (Esc)" onClick={actions.close}><X size={16} /></button>
         </div>
       </header>
       <nav className="tabs">
         {tabs.map((t) => (
-          <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => setTab(t)}>
+          <button key={t} className={`tab ${tab === t ? 'active' : ''}`} onClick={() => openTab(t)}>
             {TAB_META[t].icon}
             {TAB_META[t].label}
           </button>
@@ -52,10 +76,16 @@ export default function Details({ context, item, actions, refreshSignal }) {
         <ErrorBox error={error} />
         {!obj && !error && <div className="muted pad">Loading…</div>}
         {obj && tab === 'overview' && <Overview context={context} kind={item.kind} obj={obj} actions={actions} />}
-        {obj && tab === 'yaml' && (
+        {editing && (
+          <>
+            <KubectlHint command={kubectl(context, 'edit', def.kubectl, item.name, nsArg)} />
+            <YamlEditor context={context} item={item} actions={actions} onClose={() => setEditing(false)} />
+          </>
+        )}
+        {obj && tab === 'yaml' && !editing && (
           <>
             <KubectlHint command={kubectl(context, 'get', def.kubectl, item.name, nsArg, '-o yaml')} />
-            <Yaml text={dump(obj, { lineWidth: -1, noRefs: true })} />
+            <Yaml text={toYaml(shownObj)} />
           </>
         )}
         {obj && tab === 'events' && <ObjectEvents context={context} obj={obj} />}
@@ -71,6 +101,23 @@ const TAB_META = {
   events: { label: 'Events', icon: <Bell size={14} /> },
   kubectl: { label: 'kubectl', icon: <Terminal size={14} /> },
 };
+
+const MASK = '••••••••';
+
+// Secret values are only sent when asked for, and the audit log records each time. Resolves to null when refused.
+async function readSecret(context, obj) {
+  try {
+    return await api(resourcePath('secrets', obj.metadata.namespace, obj.metadata.name), { query: { context, reveal: 1 } });
+  } catch (err) {
+    toast(err.message, 'error');
+    return null;
+  }
+}
+const isCurrent = (read, obj) => !!read && read.metadata.resourceVersion === obj?.metadata.resourceVersion;
+
+// base64 is not protection, so the YAML tab hides secret values until an administrator reveals them.
+// Both views keep the same layout: only the values under `data` change.
+const maskSecret = (obj) => mapData(obj, () => MASK);
 
 // Colors YAML keys so large manifests are scannable.
 function Yaml({ text }) {
@@ -97,7 +144,7 @@ function Overview({ context, kind, obj, actions }) {
   return (
     <div className="overview">
       <dl className="props">
-        <Prop label="Created">{age(m.creationTimestamp)} ago <span className="muted small">({m.creationTimestamp})</span></Prop>
+        <Prop label="Created"><Ago ts={m.creationTimestamp} /></Prop>
         {m.namespace && <Prop label="Namespace">{m.namespace}</Prop>}
         {m.ownerReferences?.length > 0 && (
           <Prop label="Controlled by">
@@ -121,6 +168,7 @@ function Overview({ context, kind, obj, actions }) {
 
 function KindSpecific({ context, kind, obj, actions }) {
   const ns = obj.metadata.namespace;
+  const { allow, allowList } = useAccess();
   switch (kind) {
     case 'pods':
       return <PodOverview context={context} obj={obj} actions={actions} />;
@@ -137,7 +185,7 @@ function KindSpecific({ context, kind, obj, actions }) {
             <Prop label="Selector"><Chips map={obj.spec.selector?.matchLabels} /></Prop>
             <Prop label="Images">{obj.spec.template.spec.containers.map((c) => <div key={c.name} className="mono">{c.image}</div>)}</Prop>
           </dl>
-          <RelatedPods context={context} namespace={ns} labelSelector={selectorString(obj.spec.selector?.matchLabels)} actions={actions} totals />
+          {allowList('pods', ns) && <RelatedPods context={context} namespace={ns} labelSelector={selectorString(obj.spec.selector?.matchLabels)} actions={actions} totals />}
         </>
       );
     case 'cronjobs':
@@ -145,7 +193,7 @@ function KindSpecific({ context, kind, obj, actions }) {
         <dl className="props">
           <Prop label="Schedule"><span className="mono">{obj.spec.schedule}</span></Prop>
           <Prop label="Suspended">{String(!!obj.spec.suspend)}</Prop>
-          <Prop label="Last schedule">{age(obj.status?.lastScheduleTime) || 'never'}</Prop>
+          <Prop label="Last schedule">{obj.status?.lastScheduleTime ? <Ago ts={obj.status.lastScheduleTime} /> : 'never'}</Prop>
           <Prop label="Images">{obj.spec.jobTemplate.spec.template.spec.containers.map((c) => <div key={c.name} className="mono">{c.image}</div>)}</Prop>
         </dl>
       );
@@ -160,12 +208,12 @@ function KindSpecific({ context, kind, obj, actions }) {
               {(obj.spec.ports || []).map((p) => (
                 <div key={p.port} className="port-row">
                   <span className="mono">{p.name ? `${p.name}: ` : ''}{p.port} → {p.targetPort}/{p.protocol || 'TCP'}</span>
-                  <button className="btn-ghost" onClick={() => actions.portForward('services', obj, p.port)}><ArrowRightLeft size={13} /> Forward</button>
+                  {allow('services', ns, obj.metadata.name, 'forward') && <button className="btn-ghost" onClick={() => actions.portForward('services', obj, p.port)}><ArrowRightLeft size={13} /> Forward</button>}
                 </div>
               ))}
             </Prop>
           </dl>
-          {obj.spec.selector && <RelatedPods context={context} namespace={ns} labelSelector={selectorString(obj.spec.selector)} actions={actions} />}
+          {obj.spec.selector && allowList('pods', ns) && <RelatedPods context={context} namespace={ns} labelSelector={selectorString(obj.spec.selector)} actions={actions} />}
         </>
       );
     case 'ingresses':
@@ -192,7 +240,7 @@ function KindSpecific({ context, kind, obj, actions }) {
     case 'configmaps':
       return <DataEntries data={obj.data} />;
     case 'secrets':
-      return <DataEntries data={obj.data} secret />;
+      return <SecretEntries context={context} obj={obj} mayReveal={allow('secrets', ns, obj.metadata.name, 'reveal')} />;
     case 'nodes':
       return <NodeOverview context={context} obj={obj} actions={actions} />;
     case 'events':
@@ -209,7 +257,7 @@ function KindSpecific({ context, kind, obj, actions }) {
           </Prop>
           <Prop label="Message">{obj.message}</Prop>
           <Prop label="Count">{obj.count || 1}</Prop>
-          <Prop label="Last seen">{age(eventTime(obj))} ago</Prop>
+          <Prop label="Last seen"><Ago ts={eventTime(obj)} /></Prop>
         </dl>
       );
     default:
@@ -219,6 +267,8 @@ function KindSpecific({ context, kind, obj, actions }) {
 
 function PodOverview({ context, obj, actions }) {
   const statuses = Object.fromEntries((obj.status?.containerStatuses || []).map((c) => [c.name, c]));
+  const { allow } = useAccess();
+  const may = (action) => allow('pods', obj.metadata.namespace, obj.metadata.name, action);
   const metrics = useMetrics();
   const usage = podUsage(metrics, obj);
   const history = useHistory(context, `pod/${obj.metadata.namespace}/${obj.metadata.name}`);
@@ -258,9 +308,9 @@ function PodOverview({ context, obj, actions }) {
               <b>{c.name}</b>
               <span className="muted small">{state} · {st?.restartCount || 0} restarts</span>
               <span className="spacer" />
-              <button className="btn" onClick={() => actions.openLogs(obj, c.name)}><FileText size={14} /> Logs</button>
-              {st?.restartCount > 0 && <button className="btn" onClick={() => actions.openLogs(obj, c.name, true)}><History size={14} /> Previous</button>}
-              <button className="btn" onClick={() => actions.openShell(obj, c.name)}><SquareTerminal size={14} /> Shell</button>
+              {may('logs') && <button className="btn" onClick={() => actions.openLogs(obj, c.name)}><FileText size={14} /> Logs</button>}
+              {st?.restartCount > 0 && may('logs') && <button className="btn" onClick={() => actions.openLogs(obj, c.name, true)}><History size={14} /> Previous</button>}
+              {may('shell') && <button className="btn" onClick={() => actions.openShell(obj, c.name)}><SquareTerminal size={14} /> Shell</button>}
             </div>
             <dl className="props">
               <Prop label="Image"><span className="mono">{c.image}</span></Prop>
@@ -279,7 +329,7 @@ function PodOverview({ context, obj, actions }) {
                   {c.ports.map((p) => (
                     <div key={p.containerPort} className="port-row">
                       <span className="mono">{p.name ? `${p.name}: ` : ''}{p.containerPort}/{p.protocol || 'TCP'}</span>
-                      <button className="btn-ghost" onClick={() => actions.portForward('pods', obj, p.containerPort)}><ArrowRightLeft size={13} /> Forward</button>
+                      {may('forward') && <button className="btn-ghost" onClick={() => actions.portForward('pods', obj, p.containerPort)}><ArrowRightLeft size={13} /> Forward</button>}
                     </div>
                   ))}
                 </Prop>
@@ -292,7 +342,7 @@ function PodOverview({ context, obj, actions }) {
                 </Prop>
               )}
               {st?.lastState?.terminated && (
-                <Prop label="Last terminated">{st.lastState.terminated.reason} (exit {st.lastState.terminated.exitCode}) {age(st.lastState.terminated.finishedAt)} ago</Prop>
+                <Prop label="Last terminated">{st.lastState.terminated.reason} (exit {st.lastState.terminated.exitCode}) <Ago ts={st.lastState.terminated.finishedAt} /></Prop>
               )}
             </dl>
           </div>
@@ -303,6 +353,7 @@ function PodOverview({ context, obj, actions }) {
 }
 
 function NodeOverview({ context, obj, actions }) {
+  const { allowList } = useAccess();
   const info = obj.status?.nodeInfo || {};
   return (
     <>
@@ -322,14 +373,14 @@ function NodeOverview({ context, obj, actions }) {
           })}
         </Prop>
       </dl>
-      <RelatedPods
+      {allowList('pods') && <RelatedPods
         context={context}
         fieldSelector={`spec.nodeName=${obj.metadata.name}`}
         actions={actions}
         totals
         node={obj.metadata.name}
         capacity={{ cpu: parseCpu(obj.status?.allocatable?.cpu), memory: parseMemory(obj.status?.allocatable?.memory) }}
-      />
+      />}
     </>
   );
 }
@@ -394,7 +445,7 @@ function ObjectEvents({ context, obj }) {
           <div>
             <div className="event-head">
               {e.reason}
-              <span className="muted small">{age(eventTime(e))} ago{e.count > 1 ? ` · ×${e.count}` : ''}</span>
+              <span className="muted small"><Ago ts={eventTime(e)} />{e.count > 1 ? ` · ×${e.count}` : ''}</span>
             </div>
             <div className="event-msg">{e.message}</div>
           </div>
@@ -438,36 +489,79 @@ function KubectlCheatsheet({ context, kind, item, obj }) {
   if (kind === 'secrets') cmds.push(['Decode a key', `${kubectl(context, 'get', 'secret', item.name, ns, "-o jsonpath='{.data.KEY}'")} | base64 -d`]);
   return (
     <div className="cheatsheet">
-      <p className="muted small">Copy-paste equivalents. kubeglass only runs Delete, Scale and Restart itself; the rest are here for reference.</p>
+      <p className="muted small">Copy-paste equivalents. Use them in your own terminal; kubeglass does not run them.</p>
       {cmds.map(([label, cmd]) => <KubectlHint key={label} label={label} command={cmd} />)}
     </div>
   );
 }
 
-function DataEntries({ data, secret }) {
+function DataEntries({ data }) {
   const entries = Object.entries(data || {});
-  if (entries.length === 0) return <div className="muted">No data.</div>;
+  return (
+    <DataList count={entries.length}>
+      {entries.map(([k, v]) => (
+        <DataEntry key={k} name={k} text={v}><button className="btn-ghost" onClick={() => copyText(v, 'Value')}><Copy size={14} /> Copy</button></DataEntry>
+      ))}
+    </DataList>
+  );
+}
+
+function SecretEntries({ context, obj, mayReveal }) {
+  const [read, setRead] = useState(null);
+  const [shown, setShown] = useState([]); // key names
+  const names = Object.keys(obj.data || {});
+  const values = isCurrent(read, obj) ? read.data : null;
+  const load = async () => {
+    if (values) return values;
+    const fresh = await readSecret(context, obj);
+    setRead(fresh);
+    return fresh?.data;
+  };
+  const toggle = async (name) => {
+    if (shown.includes(name) && values) setShown(shown.filter((n) => n !== name));
+    else if (await load()) setShown(values ? [...shown, name] : [name]);
+  };
+  const copy = async (name) => {
+    const loaded = await load();
+    if (loaded) copyText(decodeBase64(loaded[name] ?? ''), 'Value');
+  };
+  return (
+    <DataList count={names.length}>
+      {names.map((name) => {
+        const open = !!values && shown.includes(name);
+        return (
+          <DataEntry key={name} name={name} text={open ? decodeBase64(values[name] ?? '') : null}>
+            {mayReveal && <button className="btn-ghost" onClick={() => toggle(name)}>{open ? <EyeOff size={14} /> : <Eye size={14} />}{open ? 'Hide' : 'Reveal'}</button>}
+            {mayReveal && <button className="btn-ghost" onClick={() => copy(name)}><Copy size={14} /> Copy</button>}
+          </DataEntry>
+        );
+      })}
+    </DataList>
+  );
+}
+
+function DataList({ count, children }) {
+  if (!count) return <div className="muted">No data.</div>;
   return (
     <>
-      <h4 className="section-title">Data <span className="count-pill">{entries.length}</span></h4>
-      {entries.map(([k, v]) => <DataEntry key={k} name={k} value={v} secret={secret} />)}
+      <h4 className="section-title">Data <span className="count-pill">{count}</span></h4>
+      {children}
     </>
   );
 }
 
-function DataEntry({ name, value, secret }) {
-  const [shown, setShown] = useState(!secret);
-  const text = secret ? decodeBase64(value) : value;
+// `text` is null while the value is hidden.
+function DataEntry({ name, text, children }) {
   return (
     <div className="data-entry">
-      <div className="data-key">
-        <b>{name}</b>
-        {secret && <button className="btn-ghost" onClick={() => setShown((s) => !s)}>{shown ? <EyeOff size={14} /> : <Eye size={14} />}{shown ? 'Hide' : 'Reveal'}</button>}
-        <button className="btn-ghost" onClick={() => navigator.clipboard.writeText(text)}><Copy size={14} /> Copy</button>
-      </div>
-      <pre className="data-value">{shown ? text : '••••••••'}</pre>
+      <div className="data-key"><b>{name}</b>{children}</div>
+      <pre className={`data-value ${text === null ? 'masked' : ''}`}>{text ?? MASK}</pre>
     </div>
   );
+}
+
+function Ago({ ts }) {
+  return <>{age(ts)} ago <span className="muted small">({formatTime(ts)})</span></>;
 }
 
 function Prop({ label, children }) {

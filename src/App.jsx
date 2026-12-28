@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { api, resourcePath } from './api.js';
-import { KINDS } from '../shared/kinds.js';
-import { isProd, kubectl, shortContext, storage, store } from './util.js';
-import { usePoll } from './hooks.js';
-import { CircleAlert, CircleCheck } from 'lucide-react';
-import { useTheme } from './theme.js';
+import { KINDS, RESTARTABLE } from '../shared/kinds.js';
+import { countOf, forwardHost, isProd, kubectl, shortContext, storage, store } from './util.js';
+import { PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
+import { Activity, LayoutDashboard, LayoutGrid, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
+import { KIND_ICONS } from './icons.js';
+import { toast } from './toast.jsx';
+import { AccessContext } from './access.js';
+import { namespacesOf } from '../shared/permissions.js';
+import AdminPanel, { ADMIN_TABS } from './components/AdminPanel.jsx';
+import Audit from './components/Audit.jsx';
+import Profile from './components/Profile.jsx';
 import Rail from './components/Rail.jsx';
-import Topbar from './components/Topbar.jsx';
+import Topbar, { NamespacePicker } from './components/Topbar.jsx';
 import Overview from './components/Overview.jsx';
 import Palette from './components/Palette.jsx';
 import ResourceUsage from './components/ResourceUsage.jsx';
@@ -14,63 +20,112 @@ import { METRICS_POLL_MS, MetricsContext } from './usage.jsx';
 import Sidebar from './components/Sidebar.jsx';
 import Welcome from './components/Welcome.jsx';
 import ResourceList from './components/ResourceList.jsx';
+import YamlDiff from './components/YamlDiff.jsx';
 import Details from './components/Details.jsx';
 import Dock from './components/Dock.jsx';
 import PortForwards from './components/PortForwards.jsx';
 import { ConfirmDialog, PromptDialog } from './components/Dialogs.jsx';
 
-const TOAST_MS = 5000;
-const NAMESPACE_POLL_MS = 30000;
-const COUNTS_POLL_MS = 30000;
+const VIEWS = {
+  overview: { title: 'Overview', icon: LayoutDashboard },
+  usage: { title: 'Resource Usage', icon: Activity },
+  portforwards: { title: 'Port Forwarding', icon: Waypoints },
+};
+const NAMESPACE_POLL_MS = 60000;
+const COUNTS_POLL_MS = 60000;
+// Pages that show CPU and memory: these lists, and these details panels (which list their pods).
+const USAGE_LISTS = ['pods', 'nodes', 'deployments', 'statefulsets', 'daemonsets'];
+const USAGE_DETAILS = [...USAGE_LISTS, 'replicasets', 'jobs', 'services'];
 
-export default function App() {
+const workloadNames = (list) => list.map((w) => `${KINDS[w.key].kind} ${w.name}`).join(', ');
+
+// What saving an edit restarts, for the review dialog. `uses` is set for ConfigMaps and Secrets.
+function restartNote(kind, uses) {
+  if (RESTARTABLE.has(kind)) return ' Its pods restart one by one.';
+  if (!uses) return '';
+  const restarts = uses.restarts.length ? ` These use it and restart: ${workloadNames(uses.restarts)}.` : '';
+  const others = uses.others ? ` ${countOf(uses.others, 'workload')} using it will not restart, because you don't have Restart access there. Running pods keep the old values until someone restarts them.` : '';
+  return restarts + others || ' No Deployment, StatefulSet or DaemonSet uses it, so nothing restarts.';
+}
+
+export default function App({ user, theme, onSession }) {
+  const [initial] = useState(() => savedPage(user.id) || { context: storage('context', null), kind: storage('kind', 'pods'), view: 'overview', selected: null, adminPage: null });
+  const [landed, setLanded] = useState(() => !!savedPage(user.id) || initial.context !== null); // false just after sign-in
   const [contexts, setContexts] = useState(null);
   const [loadError, setLoadError] = useState(null);
-  const [contextName, setContextName] = useState(() => storage('context', null));
-  const [kind, setKind] = useState(() => storage('kind', 'pods'));
-  const [view, setView] = useState('overview');
+  const [contextName, setContextName] = useState(initial.context);
+  const [kind, setKind] = useState(initial.kind);
+  const [view, setView] = useState(initial.view);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const theme = useTheme();
+  const [adminPage, setAdminPage] = useState(initial.adminPage); // 'audit', or a tab of the admin panel
   const [namespace, setNamespaceState] = useState('');
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(initial.selected);
   const [dock, setDock] = useState({ tabs: [], active: null });
   const [dialog, setDialog] = useState(null);
-  const [toasts, setToasts] = useState([]);
   const [refreshSignal, setRefreshSignal] = useState(0);
+
+  usePageHistory(user.id, landed ? { context: contextName, kind, view, selected, adminPage } : null, async (p) => {
+    if (!(await mayLeave())) return false;
+    setContextName(p.context);
+    setKind(p.kind);
+    setView(p.view);
+    setSelected(p.selected);
+    setAdminPage(p.adminPage);
+    return true;
+  });
 
   const loadContexts = useCallback(async (reload = false) => {
     try {
       setContexts(await api(reload ? '/contexts/reload' : '/contexts', { method: reload ? 'POST' : 'GET' }));
       setLoadError(null);
+      if (reload) toast('Kubeconfig reloaded');
     } catch (err) {
       setLoadError(err);
+      if (reload) toast(err.message, 'error');
     }
   }, []);
+  const rules = JSON.stringify([user.admin, user.grants]);
   useEffect(() => {
-    loadContexts();
-  }, [loadContexts]);
+    loadContexts(); // again when an administrator changes this user's access
+  }, [loadContexts, rules]);
 
   const ctx = useMemo(() => contexts?.find((c) => c.name === contextName) || null, [contexts, contextName]);
   const prod = isProd(ctx);
 
   useEffect(() => {
-    if (ctx) setNamespaceState(storage(`ns.${ctx.name}`, ctx.namespace || ''));
-    setSelected(null);
+    if (ctx) {
+      const ns = storage(`ns.${ctx.name}`, ctx.namespace || '');
+      const allowed = namespacesOf(user, ctx.name);
+      setNamespaceState(allowed === '*' || allowed.includes(ns) ? ns : '');
+    }
   }, [ctx]);
 
+  const page = user.admin ? adminPage : null;
+  const def = KINDS[kind];
+  const showNamespaces = view === 'overview' || (view === 'resources' && def.namespaced);
+  const showUsage = (view === 'resources' && USAGE_LISTS.includes(kind)) || USAGE_DETAILS.includes(selected?.kind);
+
+  // Each poll runs only while something on screen uses it.
   const namespaces = usePoll(
-    async () => (await api('/resources/namespaces', { query: { context: contextName } })).map((n) => n.metadata.name).sort(),
+    () => api('/namespaces', { query: { context: contextName } }),
     [contextName],
-    { enabled: !!ctx, interval: NAMESPACE_POLL_MS },
+    { enabled: !!ctx, paused: !!page || !showNamespaces, interval: NAMESPACE_POLL_MS },
   );
-  const metrics = usePoll(() => api('/metrics', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, interval: METRICS_POLL_MS });
-  const counts = usePoll(() => api('/counts', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, interval: COUNTS_POLL_MS });
+  const metrics = usePoll(() => api('/metrics', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, paused: !!page || !showUsage, interval: METRICS_POLL_MS });
+  const counts = usePoll(() => api('/counts', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, paused: !!page, interval: COUNTS_POLL_MS });
 
   const connect = (name) => {
     setContextName(name);
     store('context', name);
     setView('overview');
+    setSelected(null);
+    setAdminPage(null);
   };
+  useEffect(() => {
+    if (landed || !contexts) return;
+    if (contexts.length) connect(contexts[0].name);
+    setLanded(true);
+  }, [landed, contexts]);
   const chooseKind = (k) => {
     setKind(k);
     store('kind', k);
@@ -82,18 +137,12 @@ export default function App() {
     store(`ns.${contextName}`, ns);
   };
 
-  const toast = useCallback((text, type = 'ok') => {
-    const id = Math.random();
-    setToasts((t) => [...t, { id, text, type }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), TOAST_MS);
-  }, []);
-
   const ask = (Component, props) =>
     new Promise((resolve) =>
       setDialog(
         <Component
-          {...props}
           prod={prod}
+          {...props}
           onResult={(v) => {
             setDialog(null);
             resolve(v);
@@ -102,11 +151,24 @@ export default function App() {
       ),
     );
 
+  // Name of the object whose YAML has unsaved changes. Going anywhere that would drop them asks first.
+  const unsaved = useRef(null);
+  const mayLeave = async () => {
+    if (!unsaved.current) return true;
+    const ok = await ask(ConfirmDialog, { prod: false, title: 'Discard changes?', message: `Your changes to the YAML of ${unsaved.current} are not saved.`, actionLabel: 'Discard changes', danger: true });
+    if (ok) unsaved.current = null;
+    return ok;
+  };
+  const guarded = (fn) => async (...args) => {
+    if (await mayLeave()) fn(...args);
+  };
+
   const run = async (label, fn) => {
     try {
       await fn();
       toast(label);
       setRefreshSignal((n) => n + 1);
+      counts.refresh();
     } catch (err) {
       toast(err.message, 'error');
     }
@@ -117,8 +179,41 @@ export default function App() {
   const nsArg = (r) => (r.ns ? `-n ${r.ns}` : '');
 
   const actions = {
-    select: (k, ns, name) => setSelected({ kind: k, namespace: ns, name }),
-    close: () => setSelected(null),
+    select: async (k, ns, name) => {
+      if (selected?.kind === k && selected.namespace === ns && selected.name === name) return;
+      if (await mayLeave()) setSelected({ kind: k, namespace: ns, name });
+    },
+    close: guarded(() => setSelected(null)),
+    mayLeave,
+    setUnsaved: (name) => {
+      unsaved.current = name;
+    },
+
+    // Shows what will change, then saves. Resolves to false when cancelled and throws when the cluster refuses.
+    async saveYaml(item, body, { before, after, uses }) {
+      const { kind } = KINDS[item.kind];
+      const ok = await ask(ConfirmDialog, {
+        title: `Save ${kind} ${item.name}`,
+        message: `These changes apply to the live cluster straight away${item.namespace ? `, in namespace "${item.namespace}"` : ''}.${restartNote(item.kind, uses)}`,
+        details: <YamlDiff before={before} after={after} />,
+        confirmWord: item.name,
+        actionLabel: 'Save changes',
+      });
+      if (!ok) return false;
+      let result;
+      try {
+        result = await api(resourcePath(item.kind, item.namespace, item.name), { method: 'PUT', body, query: { context: contextName } });
+      } catch (err) {
+        toast(`Could not save ${item.name}`, 'error'); // the editor shows why
+        throw err;
+      }
+      unsaved.current = null;
+      const { restarted, failed, restartError } = result;
+      toast(`Saved ${kind} ${item.name}${RESTARTABLE.has(item.kind) ? '. Its pods are restarting' : restarted.length ? `. Restarting ${workloadNames(restarted)}` : ''}`);
+      if (failed.length || restartError) toast(`Saved, but could not restart ${failed.length ? workloadNames(failed) : `what uses it: ${restartError}`}. Those pods still have the old values.`, 'error');
+      setRefreshSignal((n) => n + 1);
+      return true;
+    },
 
     async remove(k, obj) {
       const r = ref(k, obj);
@@ -192,22 +287,30 @@ export default function App() {
       if (value === null) return;
       try {
         const fwd = await api('/portforwards', { method: 'POST', body: { context: contextName, namespace: r.ns, kind: k, name: r.name, port, localPort: Number(value) } });
-        toast(`Forwarding localhost:${fwd.localPort} → ${r.name}:${port}`);
-        window.open(`http://localhost:${fwd.localPort}`, '_blank', 'noopener');
+        toast(`Forwarding ${forwardHost(fwd.localPort)} → ${r.name}:${port}`);
+        window.open(`http://${forwardHost(fwd.localPort)}`, '_blank', 'noopener');
       } catch (err) {
         toast(err.message, 'error');
       }
     },
   };
 
+  const leavePage = (fn) => guarded((...args) => {
+    setAdminPage(null);
+    fn(...args);
+  });
   const paletteCommands = {
-    view: setView,
-    kind: chooseKind,
-    namespace: setNamespace,
-    context: connect,
-    select: actions.select,
-    theme: theme.cycle,
+    view: leavePage(setView),
+    kind: leavePage(chooseKind),
+    namespace: leavePage(setNamespace),
+    context: guarded(connect),
+    select: leavePage((k, ns, name) => setSelected({ kind: k, namespace: ns, name })),
+    theme: theme.toggle,
     reload: () => loadContexts(true),
+    users: () => setAdminPage('users'),
+    access: () => setAdminPage('access'),
+    clusters: () => setAdminPage('clusters'),
+    audit: () => setAdminPage('audit'),
   };
 
   function addTab(tab) {
@@ -220,44 +323,69 @@ export default function App() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((o) => !o);
-      } else if (e.key === 'Escape' && !dialog && !paletteOpen) setSelected(null);
+      } else if (e.key === 'Escape' && !dialog && !paletteOpen) actions.close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [dialog, paletteOpen]);
 
+  const title = ctx ? `${shortContext(ctx.name)} · kubeglass` : 'kubeglass';
   useEffect(() => {
-    const onUnauthorized = () => setLoadError({ status: 401 });
-    window.addEventListener('kubeglass:unauthorized', onUnauthorized);
-    return () => window.removeEventListener('kubeglass:unauthorized', onUnauthorized);
-  }, []);
+    document.title = title;
+    return () => { document.title = 'kubeglass'; }; // signed out: do not leave a cluster's name in the tab
+  }, [title]);
 
-  useEffect(() => {
-    document.title = ctx ? `${shortContext(ctx.name)} · kubeglass` : 'kubeglass';
-  }, [ctx]);
-
-  if (loadError?.status === 401) {
-    return (
-      <div className="fullscreen-message">
-        <h2>kubeglass</h2>
-        <p>This browser session is not logged in. Open the link printed in the terminal where kubeglass is running.</p>
-      </div>
-    );
-  }
+  const confirm = (props) => ask(ConfirmDialog, { ...props, prod: false });
+  const hideCluster = async (id, hidden) => {
+    const name = shortContext(id);
+    if (hidden && !(await confirm({
+      title: `Hide ${name}`,
+      message: 'Nobody can open this cluster in kubeglass until an administrator shows it again, and open shells, logs and port forwards to it end. The cluster itself and your kubeconfig file are not changed.',
+      actionLabel: 'Hide cluster',
+      danger: true,
+    }))) return;
+    try {
+      await api('/clusters', { method: 'PUT', body: { context: id, hidden } });
+      toast(hidden ? `${name} is now hidden` : `${name} is now shown`);
+      loadContexts();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  };
+  const topbar = (icon, crumbs, controls) => (
+    <Topbar icon={icon} crumbs={crumbs} theme={theme} page={page} onAdmin={user.admin ? () => setAdminPage('users') : null} profile={<Profile user={user} onSession={onSession} />}>{controls}</Topbar>
+  );
 
   return (
+    <AccessContext.Provider value={{ user, context: contextName }}>
     <MetricsContext.Provider value={metrics.data}>
     <div className="app">
-      <Rail contexts={contexts || []} active={ctx ? contextName : null} onSelect={connect} onHome={() => setContextName(null)} theme={theme} onPalette={() => setPaletteOpen(true)} />
+      <Rail contexts={contexts || []} active={ctx && !page ? contextName : null} home={!ctx && !page} onSelect={guarded(connect)} onHome={guarded(() => { setContextName(null); setSelected(null); setAdminPage(null); })} user={user} page={page} onPage={setAdminPage} onPalette={() => setPaletteOpen(true)} />
+      {page && (
+        <main className="main">
+          {page === 'audit' ? topbar(ScrollText, ['Audit log']) : topbar(ShieldCheck, ['Admin panel'])}
+          <div className="content">
+            {ADMIN_TABS.includes(page) && <AdminPanel tab={page} onTab={setAdminPage} onHide={hideCluster} me={user} contexts={contexts || []} onSession={onSession} confirm={confirm} />}
+            {page === 'audit' && <Audit />}
+          </div>
+        </main>
+      )}
+      {/* Hidden rather than unmounted, so visiting an admin page does not end open shells. */}
+      <PollingPaused.Provider value={!!page}>
+      <div style={{ display: page ? 'none' : 'contents' }}>
       {ctx ? (
         <>
-          <Sidebar ctx={ctx} prod={prod} kind={kind} view={view} counts={counts.data} onKind={chooseKind} onView={setView} />
+          <Sidebar ctx={ctx} kind={kind} view={view} counts={counts.data} onKind={guarded(chooseKind)} onView={guarded(setView)} />
           <main className="main">
-            <Topbar ctx={ctx} view={view} kind={kind} namespace={namespace} namespaces={namespaces} onNamespace={setNamespace} onPalette={() => setPaletteOpen(true)} />
+            {topbar(
+              view === 'resources' ? KIND_ICONS[kind] : VIEWS[view].icon,
+              [shortContext(ctx.name), ...(view === 'resources' ? [def.group, def.label] : [VIEWS[view].title])],
+              showNamespaces && <NamespacePicker value={namespace} namespaces={namespaces} onChange={setNamespace} />,
+            )}
             <div className="content">
-              {view === 'portforwards' && <PortForwards toast={toast} />}
-              {view === 'usage' && <ResourceUsage context={contextName} onNamespace={(ns) => { setNamespace(ns); chooseKind('pods'); }} actions={actions} />}
-              {view === 'overview' && <Overview context={contextName} namespace={namespace} actions={actions} onKind={chooseKind} />}
+              {view === 'portforwards' && <PortForwards />}
+              {view === 'usage' && <ResourceUsage context={contextName} onNamespace={guarded((ns) => { setNamespace(ns); chooseKind('pods'); })} actions={actions} />}
+              {view === 'overview' && <Overview context={contextName} namespace={namespace} actions={actions} onKind={guarded(chooseKind)} />}
               {view === 'resources' && (
                 <ResourceList
                   key={`${contextName}/${kind}`}
@@ -277,8 +405,15 @@ export default function App() {
           </main>
         </>
       ) : (
-        <Welcome contexts={contexts} error={loadError} onConnect={connect} onReload={() => loadContexts(true)} />
+        <main className="main">
+          {topbar(LayoutGrid, ['Clusters'])}
+          <div className="content">
+            <Welcome contexts={contexts} error={loadError} onConnect={connect} onReload={user.admin ? () => loadContexts(true) : null} />
+          </div>
+        </main>
       )}
+      </div>
+      </PollingPaused.Provider>
       {dialog}
       {paletteOpen && (
         <Palette
@@ -290,15 +425,8 @@ export default function App() {
           commands={paletteCommands}
         />
       )}
-      <div className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.type}`}>
-            {t.type === 'error' ? <CircleAlert size={16} /> : <CircleCheck size={16} />}
-            {t.text}
-          </div>
-        ))}
-      </div>
     </div>
     </MetricsContext.Provider>
+    </AccessContext.Provider>
   );
 }

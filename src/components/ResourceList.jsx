@@ -3,10 +3,10 @@ import { ArrowDown, ArrowUp, FileText, Inbox, RotateCw, Scale, Search, SquareTer
 import { api } from '../api.js';
 import { KINDS, RESTARTABLE, SCALABLE } from '../../shared/kinds.js';
 import { COLUMNS, DEFAULT_SORT } from '../columns.jsx';
-import { KIND_ICONS } from '../icons.js';
 import { usePoll } from '../hooks.js';
-import { kubectl, nsFlag } from '../util.js';
+import { countOf, kubectl, nsFlag } from '../util.js';
 import { aggregate, useMetrics, workloadOf } from '../usage.jsx';
+import { useAccess } from '../access.js';
 import KubectlHint from './KubectlHint.jsx';
 import ErrorBox from './ErrorBox.jsx';
 
@@ -15,7 +15,6 @@ const WORKLOAD_KINDS = new Set(['deployments', 'statefulsets', 'daemonsets']);
 
 export default function ResourceList({ context, kind, namespace, selected, actions, refreshSignal }) {
   const def = KINDS[kind];
-  const Icon = KIND_ICONS[kind];
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState(DEFAULT_SORT[kind] || { col: 'Name', dir: 1 });
   const searchRef = useRef(null);
@@ -28,7 +27,8 @@ export default function ResourceList({ context, kind, namespace, selected, actio
 
   // Workload tables sum the usage of their pods, so they need the pod list too.
   const metrics = useMetrics();
-  const isWorkload = WORKLOAD_KINDS.has(kind);
+  const { allowList } = useAccess();
+  const isWorkload = WORKLOAD_KINDS.has(kind) && allowList('pods', ns);
   const pods = usePoll(() => api('/resources/pods', { query: { context, namespace: ns } }), [context, ns], { enabled: isWorkload });
   const ctx = useMemo(() => {
     if (!isWorkload || !pods.data) return { metrics };
@@ -71,11 +71,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
   return (
     <section className="page">
       <header className="page-header">
-        <h1>
-          <Icon size={18} className="title-icon" />
-          {def.label}
-          {data && <span className="count-pill">{rows.length}</span>}
-        </h1>
+        <span className="muted">{data && (search ? `${rows.length} of ${data.length}` : countOf(rows.length, 'item'))}</span>
         <div className="filter">
           <Search size={14} />
           <input ref={searchRef} placeholder={`Filter ${def.label.toLowerCase()}…`} value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setSearch('')} />
@@ -135,20 +131,22 @@ export default function ResourceList({ context, kind, namespace, selected, actio
 }
 
 function RowActions({ kind, obj, actions }) {
+  const { allow } = useAccess();
+  const may = (action) => allow(kind, obj.metadata.namespace, obj.metadata.name, action);
   if (kind === 'pods') {
     const container = obj.spec.containers[0]?.name;
     return (
       <span className="row-actions">
-        <button className="btn-ghost" title="Logs" onClick={() => actions.openLogs(obj, container)}><FileText size={15} /></button>
-        <button className="btn-ghost" title="Shell" onClick={() => actions.openShell(obj, container)}><SquareTerminal size={15} /></button>
-        <button className="btn-ghost danger" title="Delete" onClick={() => actions.remove(kind, obj)}><Trash2 size={15} /></button>
+        {may('logs') && <button className="btn-ghost" title="Logs" onClick={() => actions.openLogs(obj, container)}><FileText size={15} /></button>}
+        {may('shell') && <button className="btn-ghost" title="Shell" onClick={() => actions.openShell(obj, container)}><SquareTerminal size={15} /></button>}
+        {may('delete') && <button className="btn-ghost danger" title="Delete" onClick={() => actions.remove(kind, obj)}><Trash2 size={15} /></button>}
       </span>
     );
   }
   return (
     <span className="row-actions">
-      {SCALABLE.has(kind) && <button className="btn-ghost" title="Scale" onClick={() => actions.scale(kind, obj)}><Scale size={15} /></button>}
-      {RESTARTABLE.has(kind) && <button className="btn-ghost" title="Rollout restart" onClick={() => actions.restart(kind, obj)}><RotateCw size={15} /></button>}
+      {SCALABLE.has(kind) && may('scale') && <button className="btn-ghost" title="Scale" onClick={() => actions.scale(kind, obj)}><Scale size={15} /></button>}
+      {RESTARTABLE.has(kind) && may('restart') && <button className="btn-ghost" title="Rollout restart" onClick={() => actions.restart(kind, obj)}><RotateCw size={15} /></button>}
     </span>
   );
 }

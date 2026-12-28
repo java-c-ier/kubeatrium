@@ -4,6 +4,9 @@ import { FitAddon } from '@xterm/addon-fit';
 import { ChevronDown, ChevronUp, Download, FileText, Search, SquareTerminal, X } from 'lucide-react';
 import { wsUrl } from '../api.js';
 import { kubectl, storage, store } from '../util.js';
+import { toast } from '../toast.jsx';
+import Select from './Select.jsx';
+import { formatLogLine } from '../time.js';
 import KubectlHint from './KubectlHint.jsx';
 
 const MAX_LINES = 20000;
@@ -75,30 +78,40 @@ function LogsView({ tab }) {
     const buffer = { lines: [], partial: '' };
     const decoder = new TextDecoder();
     let dirty = false;
+    let opened = false;
+    let left = false;
     setLines([]);
     setStatus('connecting');
     const ws = new WebSocket(wsUrl('/ws/logs', { context: tab.context, namespace: tab.namespace, pod: tab.pod, container, previous, timestamps, tailLines: tail }));
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => setStatus('streaming');
+    ws.onopen = () => {
+      opened = true;
+      setStatus('streaming');
+    };
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
         setStatus(msg.type === 'error' ? `error: ${msg.message}` : 'ended');
+        if (msg.type === 'error') toast(`Logs for ${tab.pod}: ${msg.message}`, 'error');
         return;
       }
       const parts = (buffer.partial + decoder.decode(e.data, { stream: true })).split('\n');
       buffer.partial = parts.pop();
-      buffer.lines.push(...parts);
+      buffer.lines.push(...(timestamps ? parts.map(formatLogLine) : parts));
       if (buffer.lines.length > MAX_LINES) buffer.lines.splice(0, buffer.lines.length - MAX_LINES);
       dirty = true;
     };
-    ws.onclose = () => setStatus((s) => (s === 'streaming' || s === 'connecting' ? 'disconnected' : s));
+    ws.onclose = () => {
+      setStatus((s) => (s === 'streaming' || s === 'connecting' ? 'disconnected' : s));
+      if (!opened && !left) toast(`Could not open logs for ${tab.pod}`, 'error');
+    };
     const timer = setInterval(() => {
       if (!dirty) return;
       dirty = false;
       setLines([...buffer.lines]);
     }, FLUSH_MS);
     return () => {
+      left = true;
       clearInterval(timer);
       ws.close();
     };
@@ -124,19 +137,16 @@ function LogsView({ tab }) {
     a.download = `${tab.pod}-${container}.log`;
     a.click();
     URL.revokeObjectURL(a.href);
+    toast(`Downloaded ${a.download}`);
   };
 
   return (
     <div className="logs">
       <div className="logs-toolbar">
         {tab.containers.length > 1 && (
-          <select value={container} onChange={(e) => setContainer(e.target.value)}>
-            {tab.containers.map((c) => <option key={c}>{c}</option>)}
-          </select>
+          <Select label="Container" value={container} onChange={setContainer} options={tab.containers.map((c) => ({ value: c, label: c }))} />
         )}
-        <select value={tail} onChange={(e) => setTail(Number(e.target.value))} title="Lines to load">
-          {TAIL_OPTIONS.map((n) => <option key={n} value={n}>last {n}</option>)}
-        </select>
+        <Select label="Lines to load" value={tail} onChange={setTail} options={TAIL_OPTIONS.map((n) => ({ value: n, label: `Last ${n.toLocaleString()} lines` }))} />
         <label><input type="checkbox" checked={previous} onChange={(e) => setPrevious(e.target.checked)} /> previous</label>
         <label><input type="checkbox" checked={timestamps} onChange={(e) => setTimestamps(e.target.checked)} /> timestamps</label>
         <label><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} /> follow</label>
@@ -183,20 +193,29 @@ function ShellView({ tab, visible }) {
     fit.fit();
     const ws = new WebSocket(wsUrl('/ws/exec', { context: tab.context, namespace: tab.namespace, pod: tab.pod, container: tab.container, cols: term.cols, rows: term.rows }));
     ws.binaryType = 'arraybuffer';
+    let opened = false;
+    let left = false;
     ws.onopen = () => {
+      opened = true;
       setStatus('connected');
       term.focus();
     };
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
-        if (msg.type === 'error') term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
+        if (msg.type === 'error') {
+          term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
+          toast(`Shell in ${tab.pod}: ${msg.message}`, 'error');
+        }
         if (msg.type === 'exit') term.write(`\r\n\x1b[90m[session ended${msg.status === 'Failure' ? `: ${msg.message}` : ''}]\x1b[0m\r\n`);
         return;
       }
       term.write(new Uint8Array(e.data));
     };
-    ws.onclose = () => setStatus('closed');
+    ws.onclose = () => {
+      setStatus('closed');
+      if (!opened && !left) toast(`Could not open a shell in ${tab.pod}`, 'error');
+    };
     const send = (msg) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
     term.onData((data) => send({ type: 'stdin', data }));
     term.onResize(({ cols, rows }) => send({ type: 'resize', cols, rows }));
@@ -205,6 +224,7 @@ function ShellView({ tab, visible }) {
     });
     observer.observe(ref.current);
     return () => {
+      left = true;
       observer.disconnect();
       ws.close();
       term.dispose();

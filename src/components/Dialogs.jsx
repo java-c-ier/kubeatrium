@@ -1,11 +1,16 @@
 import { useState } from 'react';
 import { ShieldAlert, TriangleAlert } from 'lucide-react';
+import Field from './Field.jsx';
 import KubectlHint from './KubectlHint.jsx';
 
-function Modal({ title, danger, children, onClose }) {
+export function Modal({ title, danger, wide, children, onClose }) {
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${danger ? 'danger' : ''}`} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+      <div className={`modal ${danger ? 'danger' : ''} ${wide ? 'wide' : ''}`} onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.stopPropagation(); // must not also close the panel behind
+        onClose();
+      }}>
         <h3>{danger && <TriangleAlert size={17} />}{title}</h3>
         {children}
       </div>
@@ -14,20 +19,18 @@ function Modal({ title, danger, children, onClose }) {
 }
 
 // On production contexts the user must type the resource name to confirm.
-export function ConfirmDialog({ title, message, command, prod, confirmWord, actionLabel = 'Confirm', danger, onResult }) {
+export function ConfirmDialog({ title, message, details, command, prod, confirmWord, actionLabel = 'Confirm', danger, onResult }) {
   const [typed, setTyped] = useState('');
   const needsTyping = prod && confirmWord;
   const ok = !needsTyping || typed === confirmWord;
   return (
-    <Modal title={title} danger={danger} onClose={() => onResult(false)}>
+    <Modal title={title} danger={danger} wide={!!details} onClose={() => onResult(false)}>
       {prod && <div className="prod-warning"><ShieldAlert size={15} /> Production cluster. Double-check before you continue.</div>}
       <p>{message}</p>
+      {details}
       {command && <KubectlHint command={command} />}
       {needsTyping && (
-        <label className="field">
-          Type <b>{confirmWord}</b> to confirm
-          <input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok && onResult(true)} />
-        </label>
+        <Field label={<>Type <b>{confirmWord}</b> to confirm</>} autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ok && onResult(true)} />
       )}
       <div className="modal-actions">
         <button className="btn" onClick={() => onResult(false)}>Cancel</button>
@@ -45,10 +48,7 @@ export function PromptDialog({ title, label, initial, type = 'text', prod, comma
   return (
     <Modal title={title} onClose={() => onResult(null)}>
       {prod && <div className="prod-warning"><ShieldAlert size={15} /> Production cluster. Double-check before you continue.</div>}
-      <label className="field">
-        {label}
-        <input autoFocus type={type} min={type === 'number' ? 0 : undefined} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
-      </label>
+      <Field label={label} autoFocus type={type} min={type === 'number' ? 0 : undefined} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && submit()} />
       {commandFor && <KubectlHint command={commandFor(value)} />}
       <div className="modal-actions">
         <button className="btn" onClick={() => onResult(null)}>Cancel</button>

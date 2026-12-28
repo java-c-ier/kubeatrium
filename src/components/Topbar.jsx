@@ -1,35 +1,36 @@
-import { ChevronDown, ChevronRight, Folder, Search } from 'lucide-react';
-import { KINDS } from '../../shared/kinds.js';
-import { shortContext } from '../util.js';
+import { ChevronRight, Folder, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { ADMIN_TABS } from './AdminPanel.jsx';
+import Select from './Select.jsx';
 
-const VIEW_TITLES = { overview: 'Overview', usage: 'Resource Usage', portforwards: 'Port Forwarding' };
-
-export default function Topbar({ ctx, view, kind, namespace, namespaces, onNamespace, onPalette }) {
-  const def = KINDS[kind];
-  const crumbs = view === 'resources' ? [def.group, def.label] : [VIEW_TITLES[view]];
-  const showNs = view === 'overview' || (view === 'resources' && def.namespaced);
+// The last crumb is the page's title, and `icon` belongs to it. `onAdmin` is only given to administrators.
+export default function Topbar({ icon: Icon, crumbs, theme, page, onAdmin, profile, children }) {
+  const other = theme.resolved === 'dark' ? 'light' : 'dark';
   return (
     <header className="topbar">
       <nav className="crumbs">
-        <span>{shortContext(ctx.name)}</span>
         {crumbs.map((c, i) => (
-          <span key={c} className="crumbs" style={{ gap: 6 }}>
-            <ChevronRight size={14} />
-            <span className={i === crumbs.length - 1 ? 'current' : ''}>{c}</span>
+          <span key={c} className="crumbs">
+            {i > 0 && <ChevronRight size={14} />}
+            {i === crumbs.length - 1 ? <h1><Icon size={17} />{c}</h1> : c}
           </span>
         ))}
       </nav>
       <span className="spacer" />
-      {showNs && <NamespacePicker value={namespace} namespaces={namespaces} onChange={onNamespace} />}
-      <button className="palette-trigger" onClick={onPalette}>
-        <Search size={14} /> Search or jump to…
-        <kbd>⌘K</kbd>
+      {children}
+      <button className="rail-btn topbar-btn" title={`Switch to ${other} theme`} aria-label={`Switch to ${other} theme`} onClick={theme.toggle}>
+        {other === 'light' ? <Sun size={17} /> : <Moon size={17} />}
       </button>
+      {onAdmin && (
+        <button className={`rail-btn topbar-btn ${ADMIN_TABS.includes(page) ? 'active' : ''}`} title="Admin panel" aria-label="Admin panel" onClick={onAdmin}>
+          <ShieldCheck size={17} />
+        </button>
+      )}
+      {profile}
     </header>
   );
 }
 
-function NamespacePicker({ value, namespaces, onChange }) {
+export function NamespacePicker({ value, namespaces, onChange }) {
   // Without permission to list namespaces, fall back to typing one.
   if (namespaces.error && !namespaces.data) {
     return (
@@ -40,17 +41,7 @@ function NamespacePicker({ value, namespaces, onChange }) {
     );
   }
   const list = namespaces.data || [];
-  return (
-    <div className="ns-picker" title="Namespace">
-      <Folder size={14} />
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">All namespaces</option>
-        {value && !list.includes(value) && <option value={value}>{value}</option>}
-        {list.map((n) => (
-          <option key={n} value={n}>{n}</option>
-        ))}
-      </select>
-      <ChevronDown size={14} className="chev" />
-    </div>
-  );
+  const names = value && !list.includes(value) ? [value, ...list] : list;
+  const options = [{ value: '', label: 'All namespaces' }, ...names.map((n) => ({ value: n, label: n }))];
+  return <Select label="Namespace" icon={Folder} className="ns-select" value={value} options={options} onChange={onChange} />;
 }

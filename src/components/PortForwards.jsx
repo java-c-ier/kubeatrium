@@ -1,18 +1,20 @@
 import { ExternalLink, Square, Waypoints } from 'lucide-react';
 import { api } from '../api.js';
+import { toast } from '../toast.jsx';
 import { usePoll } from '../hooks.js';
-import { kubectl, shortContext } from '../util.js';
+import { forwardHost, kubectl, shortContext } from '../util.js';
 import { KINDS } from '../../shared/kinds.js';
 import KubectlHint from './KubectlHint.jsx';
 import ErrorBox from './ErrorBox.jsx';
 
-const POLL_MS = 2000;
+const POLL_MS = 5000;
 
-export default function PortForwards({ toast }) {
+export default function PortForwards() {
   const { data, error, refresh } = usePoll(() => api('/portforwards'), [], { interval: POLL_MS });
-  const stop = async (id) => {
+  const stop = async (f) => {
     try {
-      await api(`/portforwards/${id}`, { method: 'DELETE' });
+      await api(`/portforwards/${f.id}`, { method: 'DELETE' });
+      toast(`Stopped forwarding ${forwardHost(f.localPort)}`);
       refresh();
     } catch (err) {
       toast(err.message, 'error');
@@ -20,10 +22,7 @@ export default function PortForwards({ toast }) {
   };
   return (
     <section className="page">
-      <header className="page-header">
-        <h1><Waypoints size={18} className="title-icon" /> Port Forwarding {data && <span className="count-pill">{data.length}</span>}</h1>
-      </header>
-      <p className="muted" style={{ margin: '0 24px 12px' }}>Open a pod or service and click <b>Forward</b> next to a port. Forwards stop when kubeglass exits.</p>
+      <p className="muted page-note">Open a pod or service and click <b>Forward</b> next to a port. Forwards stop when kubeglass exits.</p>
       <ErrorBox error={error} />
       <div className="table-wrap">
         <table className="table">
@@ -31,13 +30,13 @@ export default function PortForwards({ toast }) {
           <tbody>
             {(data || []).map((f) => (
               <tr key={f.id}>
-                <td><a href={`http://localhost:${f.localPort}`} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>localhost:{f.localPort} <ExternalLink size={12} /></a></td>
+                <td><a href={`http://${forwardHost(f.localPort)}`} target="_blank" rel="noreferrer" style={{ display: 'inline-flex', gap: 5, alignItems: 'center' }}>{forwardHost(f.localPort)} <ExternalLink size={12} /></a></td>
                 <td>{KINDS[f.kind].kubectl}/{f.name}:{f.port}{f.targetPort !== f.port ? ` → ${f.targetPort}` : ''}</td>
                 <td>{f.namespace}</td>
                 <td>{shortContext(f.context)}</td>
                 <td>{f.connections}</td>
                 <td className="bad-text small">{f.lastError || ''}</td>
-                <td className="actions-col"><button className="btn-ghost danger" onClick={() => stop(f.id)}><Square size={13} /> Stop</button></td>
+                <td className="actions-col"><button className="btn-ghost danger" onClick={() => stop(f)}><Square size={13} /> Stop</button></td>
               </tr>
             ))}
           </tbody>

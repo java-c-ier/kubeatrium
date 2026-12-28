@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Folder, LayoutDashboard, Palette as PaletteIcon, RefreshCw, Search, Server, Waypoints } from 'lucide-react';
+import { Activity, Folder, LayoutDashboard, Palette as PaletteIcon, RefreshCw, ScrollText, Search, Server, ServerCog, ShieldCheck, Users, Waypoints } from 'lucide-react';
 import { api } from '../api.js';
-import { KINDS } from '../../shared/kinds.js';
+import { KINDS, SEARCHABLE_KINDS } from '../../shared/kinds.js';
 import { KIND_ICONS } from '../icons.js';
 import { shortContext } from '../util.js';
+import { useAccess, useCanForward } from '../access.js';
 
 const MAX_RESULTS = 60;
-const SEARCHABLE_KINDS = ['pods', 'deployments', 'statefulsets', 'daemonsets', 'services', 'ingresses', 'configmaps', 'secrets', 'cronjobs'];
 // Result groups in display order: navigation first, then the most-used resource kinds.
 const GROUP_RANK = ['Go to', ...SEARCHABLE_KINDS.map((k) => KINDS[k].label), 'Namespace', 'Switch cluster', 'Actions'];
 
@@ -38,6 +38,8 @@ function Highlighted({ text, hits }) {
 }
 
 export default function Palette({ context, contexts, namespace, namespaces, onClose, commands }) {
+  const { user, allowList } = useAccess();
+  const canForward = useCanForward();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const [resources, setResources] = useState(null);
@@ -46,10 +48,9 @@ export default function Palette({ context, contexts, namespace, namespaces, onCl
   useEffect(() => {
     if (!context) return undefined;
     let cancelled = false;
-    Promise.allSettled(SEARCHABLE_KINDS.map((k) => api(`/resources/${k}`, { query: { context, namespace } }).then((items) => items.map((o) => ({ kind: k, o })))))
-      .then((results) => {
-        if (!cancelled) setResources(results.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])));
-      });
+    api('/search', { query: { context, namespace } }).catch(() => []).then((found) => {
+      if (!cancelled) setResources(found);
+    });
     return () => {
       cancelled = true;
     };
@@ -59,9 +60,9 @@ export default function Palette({ context, contexts, namespace, namespaces, onCl
     const all = [];
     if (context) {
       all.push({ group: 'Go to', label: 'Overview', icon: LayoutDashboard, run: () => commands.view('overview') });
-      all.push({ group: 'Go to', label: 'Resource Usage', hint: 'kubectl top', icon: Activity, run: () => commands.view('usage') });
-      for (const [key, def] of Object.entries(KINDS)) all.push({ group: 'Go to', label: def.label, hint: def.group, icon: KIND_ICONS[key], run: () => commands.kind(key) });
-      all.push({ group: 'Go to', label: 'Port Forwarding', icon: Waypoints, run: () => commands.view('portforwards') });
+      if (allowList('pods')) all.push({ group: 'Go to', label: 'Resource Usage', hint: 'kubectl top', icon: Activity, run: () => commands.view('usage') });
+      for (const [key, def] of Object.entries(KINDS)) if (allowList(key)) all.push({ group: 'Go to', label: def.label, hint: def.group, icon: KIND_ICONS[key], run: () => commands.kind(key) });
+      if (canForward) all.push({ group: 'Go to', label: 'Port Forwarding', icon: Waypoints, run: () => commands.view('portforwards') });
       all.push({ group: 'Namespace', label: 'All namespaces', icon: Folder, run: () => commands.namespace('') });
       for (const ns of namespaces || []) all.push({ group: 'Namespace', label: ns, hint: ns === namespace ? 'current' : '', icon: Folder, run: () => commands.namespace(ns) });
     }
@@ -69,15 +70,21 @@ export default function Palette({ context, contexts, namespace, namespaces, onCl
       all.push({ group: 'Switch cluster', label: shortContext(c.name), hint: c.name === context ? 'current' : c.name !== shortContext(c.name) ? c.name : '', icon: Server, run: () => commands.context(c.name) });
     }
     all.push({ group: 'Actions', label: 'Toggle theme', icon: PaletteIcon, run: commands.theme });
-    all.push({ group: 'Actions', label: 'Reload kubeconfig', icon: RefreshCw, run: commands.reload });
-    for (const { kind, o } of resources || []) {
+    if (user.admin) {
+      all.push({ group: 'Actions', label: 'Admin panel: Users', icon: Users, run: commands.users });
+      all.push({ group: 'Actions', label: 'Admin panel: Access', icon: ShieldCheck, run: commands.access });
+      all.push({ group: 'Actions', label: 'Admin panel: Clusters', icon: ServerCog, run: commands.clusters });
+      all.push({ group: 'Actions', label: 'Audit log', icon: ScrollText, run: commands.audit });
+      all.push({ group: 'Actions', label: 'Reload kubeconfig', icon: RefreshCw, run: commands.reload });
+    }
+    for (const { kind, name, namespace: ns } of resources || []) {
       all.push({
         group: KINDS[kind].label,
-        label: o.metadata.name,
-        hint: o.metadata.namespace,
+        label: name,
+        hint: ns,
         icon: KIND_ICONS[kind],
         resource: true,
-        run: () => commands.select(kind, o.metadata.namespace, o.metadata.name),
+        run: () => commands.select(kind, ns, name),
       });
     }
 

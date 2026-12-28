@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { Activity, ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { api } from '../api.js';
 import { KIND_BY_NAME } from '../../shared/kinds.js';
 import { parseCpu, parseMemory } from '../../shared/quantity.js';
 import { usePoll } from '../hooks.js';
 import { kubectl } from '../util.js';
 import { METRICS_POLL_MS, Sparkline, UsageMeter, aggregate, fmtCpu, fmtMem, historyPoints, useHistory, workloadOf } from '../usage.jsx';
+import { useAccess } from '../access.js';
 import KubectlHint from './KubectlHint.jsx';
 import ErrorBox from './ErrorBox.jsx';
 import UsageSummary from './UsageSummary.jsx';
@@ -32,21 +33,22 @@ function share(v, total) {
   return <span className="num">{pct < 0.1 && v > 0 ? '<0.1' : pct.toFixed(1)}%</span>;
 }
 
-async function load(context) {
+async function load(context, withNodes) {
   const [pods, metrics, nodes] = await Promise.all([
     api('/resources/pods', { query: { context } }),
     api('/metrics', { query: { context } }),
-    api('/resources/nodes', { query: { context } }).catch(() => null),
+    withNodes ? api('/resources/nodes', { query: { context } }).catch(() => null) : null,
   ]);
   return { pods, metrics, nodes };
 }
 
 export default function ResourceUsage({ context, onNamespace, actions }) {
+  const withNodes = useAccess().allowList('nodes');
   const [groupBy, setGroupBy] = useState('namespace');
   const [sort, setSort] = useState({ col: 'CPU used', dir: -1 });
-  const { data, error } = usePoll(() => load(context), [context], { interval: METRICS_POLL_MS });
+  const { data, error } = usePoll(() => load(context, withNodes), [context, withNodes], { interval: METRICS_POLL_MS });
   const nsHistory = usePoll(() => api('/metrics/history', { query: { context, prefix: 'namespace/' } }), [context], { interval: METRICS_POLL_MS });
-  const cluster = useHistory(context, 'cluster');
+  const cluster = useHistory(context, withNodes ? 'cluster' : '');
 
   const groups = useMemo(() => (data ? aggregate(data.pods, data.metrics, GROUPINGS[groupBy].key) : []), [data, groupBy]);
   const total = useMemo(() => groups.reduce((t, g) => ({ cpu: t.cpu + g.cpu, memory: t.memory + g.memory, reqCpu: t.reqCpu + g.reqCpu, reqMem: t.reqMem + g.reqMem, limCpu: t.limCpu + g.limCpu, limMem: t.limMem + g.limMem }), { cpu: 0, memory: 0, reqCpu: 0, reqMem: 0, limCpu: 0, limMem: 0 }), [groups]);
@@ -71,7 +73,6 @@ export default function ResourceUsage({ context, onNamespace, actions }) {
   return (
     <section className="page usage-page">
       <header className="page-header">
-        <h1><Activity size={18} className="title-icon" /> Resource Usage</h1>
         <div className="segmented">
           {Object.entries(GROUPINGS).map(([key, g]) => (
             <button key={key} className={groupBy === key ? 'active' : ''} onClick={() => setGroupBy(key)}>By {g.label.toLowerCase()}</button>
@@ -83,8 +84,8 @@ export default function ResourceUsage({ context, onNamespace, actions }) {
       {data && !data.metrics.available && <ErrorBox error={{ message: `Usage unavailable: ${data.metrics.error || 'no metrics yet'}` }} />}
       {data && (
         <div className="usage-summary">
-          <UsageSummary label="Cluster CPU" used={clusterUsed.cpu} requested={total.reqCpu} limits={total.limCpu} capacity={capacity?.cpu} format={fmtCpu} points={historyPoints(cluster.data, 'cpu')} />
-          <UsageSummary label="Cluster memory" used={clusterUsed.memory} requested={total.reqMem} limits={total.limMem} capacity={capacity?.memory} format={fmtMem} points={historyPoints(cluster.data, 'memory')} />
+          <UsageSummary label={withNodes ? 'Cluster CPU' : 'CPU'} used={clusterUsed.cpu} requested={total.reqCpu} limits={total.limCpu} capacity={capacity?.cpu} format={fmtCpu} points={withNodes ? historyPoints(cluster.data, 'cpu') : undefined} />
+          <UsageSummary label={withNodes ? 'Cluster memory' : 'Memory'} used={clusterUsed.memory} requested={total.reqMem} limits={total.limMem} capacity={capacity?.memory} format={fmtMem} points={withNodes ? historyPoints(cluster.data, 'memory') : undefined} />
         </div>
       )}
       <div className="table-wrap">

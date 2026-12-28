@@ -1,33 +1,31 @@
-import { LayoutGrid, Monitor, Moon, Search, Sun } from 'lucide-react';
-import { colorFor, initials, isProd } from '../util.js';
-
-const THEME_ICONS = { system: Monitor, light: Sun, dark: Moon };
+import { LayoutGrid, ScrollText, Search } from 'lucide-react';
+import { colorFor, contextInitials, shortContext } from '../util.js';
 
 // Lens-style hotbar: one tile per kubeconfig context.
-export default function Rail({ contexts, active, onSelect, onHome, theme, onPalette }) {
-  const ThemeIcon = THEME_ICONS[theme.mode];
+export default function Rail({ contexts, active, home, onSelect, onHome, user, page, onPage, onPalette }) {
   return (
     <nav className="rail">
-      <button className={`rail-btn ${active ? '' : 'active'}`} title="All clusters" onClick={onHome}>
+      <button className={`rail-btn ${home ? 'active' : ''}`} title="All clusters" onClick={onHome}>
         <LayoutGrid size={18} />
       </button>
       <div className="rail-sep" />
       <div className="rail-list">
         {contexts.map((c) => (
           <div key={c.name} className={`rail-item ${c.name === active ? 'active' : ''}`}>
-            <button className="avatar" style={{ background: colorFor(c.name) }} title={`${c.name}${isProd(c) ? ' (production)' : ''}`} onClick={() => onSelect(c.name)}>
-              {initials(c.name)}
-              {isProd(c) && <span className="prod-dot" />}
+            <button className="avatar" style={{ background: colorFor(c.name) }} title={shortContext(c.name)} onClick={() => onSelect(c.name)}>
+              {contextInitials(c.name)}
             </button>
           </div>
         ))}
       </div>
-      <button className="rail-btn" title="Search (⌘K)" onClick={onPalette}>
+      <button className="rail-btn" title="Search (⌘K)" aria-label="Search" onClick={onPalette}>
         <Search size={17} />
       </button>
-      <button className="rail-btn" title={`Theme: ${theme.mode} (click to change)`} onClick={theme.cycle}>
-        <ThemeIcon size={17} />
-      </button>
+      {user.admin && (
+        <button className={`rail-btn ${page === 'audit' ? 'active' : ''}`} title="Audit log" aria-label="Audit log" onClick={() => onPage('audit')}>
+          <ScrollText size={17} />
+        </button>
+      )}
     </nav>
   );
 }
