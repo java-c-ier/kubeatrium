@@ -1,9 +1,10 @@
 import { createContext, useContext, useState } from 'react';
 import { api } from './api.js';
 import { usePoll } from './hooks.js';
-import { parseCpu, parseMemory } from '../shared/quantity.js';
 
-export const METRICS_POLL_MS = 15000;
+export { aggregate, containerResources, podResources, podUsage } from '../shared/usage.js';
+
+export const METRICS_POLL_MS = 30000;
 const MILLI = 1000;
 const GI = 2 ** 30;
 const MI = 2 ** 20;
@@ -18,10 +19,6 @@ export function useHistory(context, target) {
   return usePoll(() => api('/metrics/history', { query: { context, target } }), [context, target], { interval: METRICS_POLL_MS, enabled: !!target });
 }
 
-export function podUsage(metrics, pod) {
-  return metrics?.pods?.[`${pod.metadata.namespace}/${pod.metadata.name}`] || null;
-}
-
 export function fmtCpu(m) {
   if (m === null || m === undefined) return '–';
   return m < MILLI ? `${Math.round(m)}m` : `${(m / MILLI).toFixed(m < 10 * MILLI ? 2 : 1)} cores`;
@@ -34,26 +31,6 @@ export function fmtMem(b) {
 
 export const FORMAT = { cpu: fmtCpu, memory: fmtMem };
 
-// Sum of container requests/limits. A limit of 0 means "no limit set" for at least one container.
-export function containerResources(c) {
-  const r = c.resources || {};
-  return {
-    reqCpu: parseCpu(r.requests?.cpu),
-    reqMem: parseMemory(r.requests?.memory),
-    limCpu: parseCpu(r.limits?.cpu),
-    limMem: parseMemory(r.limits?.memory),
-  };
-}
-
-export function podResources(pod) {
-  return pod.spec.containers.map(containerResources).reduce(
-    (a, c) => ({ reqCpu: a.reqCpu + c.reqCpu, reqMem: a.reqMem + c.reqMem, limCpu: a.limCpu + c.limCpu, limMem: a.limMem + c.limMem }),
-    { reqCpu: 0, reqMem: 0, limCpu: 0, limMem: 0 },
-  );
-}
-
-const isActive = (pod) => !['Succeeded', 'Failed'].includes(pod.status?.phase);
-
 // Which workload owns a pod. ReplicaSet owners are folded into their Deployment via the pod-template-hash label.
 export function workloadOf(pod) {
   const owner = pod.metadata.ownerReferences?.find((o) => o.controller) || pod.metadata.ownerReferences?.[0];
@@ -61,27 +38,6 @@ export function workloadOf(pod) {
   const hash = pod.metadata.labels?.['pod-template-hash'];
   if (owner.kind === 'ReplicaSet' && hash && owner.name.endsWith(`-${hash}`)) return { kind: 'Deployment', name: owner.name.slice(0, -hash.length - 1) };
   return { kind: owner.kind, name: owner.name };
-}
-
-// Aggregates usage, requests and limits of pods grouped by keyFn(pod).
-export function aggregate(pods, metrics, keyFn) {
-  const groups = new Map();
-  for (const pod of pods) {
-    if (!isActive(pod)) continue;
-    const key = keyFn(pod);
-    const g = groups.get(key) || { key, pods: 0, cpu: 0, memory: 0, reqCpu: 0, reqMem: 0, limCpu: 0, limMem: 0, sample: pod };
-    const u = podUsage(metrics, pod);
-    const r = podResources(pod);
-    g.pods++;
-    g.cpu += u?.cpu || 0;
-    g.memory += u?.memory || 0;
-    g.reqCpu += r.reqCpu;
-    g.reqMem += r.reqMem;
-    g.limCpu += r.limCpu;
-    g.limMem += r.limMem;
-    groups.set(key, g);
-  }
-  return [...groups.values()];
 }
 
 export function tone(pct) {

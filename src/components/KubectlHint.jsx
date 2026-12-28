@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { copyText } from '../toast.jsx';
 
 export default function KubectlHint({ command, label }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    await navigator.clipboard.writeText(command);
+    if (!(await copyText(command, 'Command'))) return;
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };
