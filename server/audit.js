@@ -1,15 +1,14 @@
-import { appendFileSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import { DIR } from './auth.js';
-import { describeError } from './kube.js';
+import { getClusterNames } from './auth.js';
+import { addAudit, findAudit } from './db.js';
+import { describeError, httpError } from './kube.js';
 
-const FILE = path.join(DIR, 'audit.log');
+const PAGE = 200;
 const MAX_RETURNED = 1000;
+const MAX_TERMS = 10;
 
-// One JSON object per line, only ever appended to.
 export function record(entry) {
   try {
-    appendFileSync(FILE, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`, { mode: 0o600 });
+    addAudit({ at: new Date().toISOString(), ...entry });
   } catch (err) {
     console.error('kubeglass: could not write the audit log:', err.message, entry);
   }
@@ -27,20 +26,24 @@ export async function audited(entry, run) {
   }
 }
 
-// Newest first.
-export function readAudit() {
-  let lines = [];
-  try {
-    lines = readFileSync(FILE, 'utf8').split('\n').filter(Boolean);
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw err;
-  }
-  const entries = lines.slice(-MAX_RETURNED).reverse().flatMap((line) => {
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      return []; // a line cut short by a crash
-    }
+// Newest first. `q` holds words that must all match, `from` and `to` are ISO times.
+export function readAudit({ q, action, from, to, limit }) {
+  const names = Object.entries(getClusterNames()).map(([context, name]) => [context.toLowerCase(), name.toLowerCase()]);
+  // Entries keep a cluster's original name, but people search for the one they gave it.
+  const terms = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_TERMS)
+    .map((word) => [word, ...names.filter(([, name]) => name.includes(word)).map(([context]) => context)]);
+  return findAudit({
+    action: action && String(action),
+    terms,
+    from: time(from),
+    to: time(to),
+    limit: Math.min(Math.max(Math.trunc(Number(limit)) || PAGE, 1), MAX_RETURNED),
   });
-  return { entries, total: lines.length, file: FILE };
+}
+
+function time(value) {
+  if (!value) return undefined;
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) throw httpError(400, 'Invalid date');
+  return ms;
 }

@@ -1,12 +1,10 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
 import { isIP } from 'node:net';
-import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { KINDS } from '../shared/kinds.js';
 import { actionsFor, fitsNamespaceRule, ruleConflict } from '../shared/permissions.js';
+import * as db from './db.js';
 import { httpError } from './kube.js';
 
 export const SESSION_SECONDS = 12 * 60 * 60;
@@ -20,37 +18,24 @@ const MAX_CHECKS = 20; // passwords being checked at once; each one costs real C
 const NAMESPACE = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 const USERNAME = /^[a-z0-9][a-z0-9._@-]{0,63}$/;
 
-export const DIR = process.env.KUBEGLASS_HOME || path.join(homedir(), '.kubeglass');
-const FILE = path.join(DIR, 'auth.json');
 const hash = promisify(scrypt);
 
-let state = load();
-
-// Only a missing file means "first run". An unreadable one must stop startup, not reopen admin setup.
-function load() {
-  try {
-    const { timezone, ...saved } = JSON.parse(readFileSync(FILE, 'utf8'));
-    return { ...saved, users: saved.users.map(({ email, ...user }) => user) }; // emails and a time zone are no longer kept
-  } catch (err) {
-    if (err.code !== 'ENOENT') throw new Error(`Cannot read ${FILE}: ${err.message}`);
-    return { secret: randomBytes(48).toString('hex'), users: [] };
-  }
-}
+// Kept in memory because every request needs it. Each change is stored first, so what is in use is never ahead of the database.
+let state = db.loadState();
 
 function saveUsers(users) {
   if (!users.some((u) => u.admin && isActive(u))) throw httpError(400, 'At least one active administrator is required');
-  save({ ...state, users });
+  db.saveUsers(users);
+  state = { ...state, users };
 }
 
-function save(next) {
-  mkdirSync(DIR, { recursive: true, mode: 0o700 });
-  writeFileSync(`${FILE}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 });
-  renameSync(`${FILE}.tmp`, FILE);
-  state = next;
+function saveClusters(clusterNames, hiddenClusters) {
+  db.saveClusters(clusterNames, hiddenClusters);
+  state = { ...state, clusterNames, hiddenClusters };
 }
 
 // Names given to clusters in kubeglass, by context id. Rules and kubectl commands keep using the id.
-export const getClusterNames = () => state.clusterNames || {};
+export const getClusterNames = () => state.clusterNames;
 
 export function setClusterName(id, name, otherIds) {
   const { [id]: _old, ...names } = getClusterNames();
@@ -58,19 +43,19 @@ export function setClusterName(id, name, otherIds) {
   if (clean.length > 60) throw httpError(400, 'Use at most 60 characters');
   const taken = [...otherIds, ...Object.values(names)].some((n) => n.toLowerCase() === clean.toLowerCase());
   if (taken) throw httpError(409, `Another cluster is already called "${clean}"`); // two alike would invite mistakes
-  save({ ...state, clusterNames: clean ? { ...names, [id]: clean } : names });
+  saveClusters(clean ? { ...names, [id]: clean } : names, state.hiddenClusters);
 }
 
-export const getHiddenClusters = () => state.removedClusters || [];
+export const getHiddenClusters = () => state.hiddenClusters;
 
 export function setClusterHidden(id, hidden) {
   const others = getHiddenClusters().filter((c) => c !== id);
-  save({ ...state, removedClusters: hidden ? [...others, id] : others });
+  saveClusters(state.clusterNames, hidden ? [...others, id] : others);
 }
 
 export const setupRequired = () => state.users.length === 0;
 const getUser = (id) => state.users.find((u) => u.id === id);
-const isActive = (user) => user.active !== false; // accounts from before this setting have no value
+const isActive = (user) => user.active;
 export const activeUser = (id) => state.users.find((u) => u.id === id && isActive(u));
 export const listUsers = () => state.users.map(publicUser);
 export const publicUser = ({ id, username, name = '', admin, active = true, grants }) => ({ id, username, name, admin, active, grants });
@@ -93,15 +78,16 @@ export function sessionFromToken(token) {
 
 // The session's user as stored now, or null once it expired, was signed out, or the user lost it.
 export function sessionUser(session) {
-  if (!session || session.expires <= Date.now() || state.endedSessions?.[session.id]) return null;
+  if (!session || session.expires <= Date.now() || state.endedSessions[session.id]) return null;
   const user = activeUser(session.userId);
   return user?.version === session.version ? user : null;
 }
 
 // Remembered until the token would have expired anyway, so a copy of the cookie stops working too.
 export function endSession({ id, expires }) {
-  const still = Object.entries(state.endedSessions || {}).filter(([, until]) => until > Date.now());
-  save({ ...state, endedSessions: { ...Object.fromEntries(still), [id]: expires } });
+  db.saveEndedSession(id, expires);
+  const still = Object.entries(state.endedSessions).filter(([, until]) => until > Date.now());
+  state = { ...state, endedSessions: { ...Object.fromEntries(still), [id]: expires } };
 }
 
 const failures = new Map(); // limit key -> { count, at }
@@ -159,7 +145,7 @@ export async function createUser(input) {
 }
 
 export async function createFirstAdmin({ username, name, password }) {
-  const user = { id: randomUUID(), username: cleanUsername(username), name: cleanName(name), password: await hashPassword(password), version: 1, admin: true, grants: [] };
+  const user = { id: randomUUID(), username: cleanUsername(username), name: cleanName(name), password: await hashPassword(password), version: 1, admin: true, active: true, grants: [] };
   if (!setupRequired()) throw httpError(409, 'Setup is already complete');
   saveUsers([user]);
   return user;

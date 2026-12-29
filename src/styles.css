@@ -935,7 +935,9 @@ kbd {
 .popover button:focus-visible, .cluster-card:focus-visible, .users button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---------- Audit log ---------- */
-.audit-filters { display: flex; gap: 8px; }
+.audit-filters { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.audit-filters input[type='date'] { width: 140px; }
+.audit-more { display: flex; align-items: center; gap: 12px; padding: 14px 24px; }
 .audit .table tbody tr { cursor: default; }
 .audit .table th { cursor: default; }
 .audit .table th:hover { color: var(--muted); }

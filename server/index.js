@@ -172,7 +172,7 @@ export async function startServer({ port, dev = false, publicUrl } = {}) {
     return { ok: true };
   }));
 
-  api.get('/audit', requireAdmin, handle(async () => readAudit()));
+  api.get('/audit', requireAdmin, handle((req) => readAudit(req.query)));
 
   api.get('/namespaces', handle(async (req) => {
     const names = namespacesOf(req.user, req.query.context);

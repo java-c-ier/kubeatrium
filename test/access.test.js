@@ -1,10 +1,11 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { once } from 'node:events';
 import http from 'node:http';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import jwt from 'jsonwebtoken';
 import WebSocket from 'ws';
 import { KINDS } from '../shared/kinds.js';
@@ -18,6 +19,15 @@ process.env.HOME = dir; // keeps the real ~/.kube out of the tests
 
 let cluster, app, admin, dev, devId;
 const PASSWORD = 'correct horse';
+const dbFile = () => path.join(process.env.KUBEGLASS_HOME, 'kubeglass.db');
+const query = (sql) => {
+  const db = new DatabaseSync(dbFile(), { readOnly: true });
+  try {
+    return db.prepare(sql).all();
+  } finally {
+    db.close();
+  }
+};
 const RULE = {
   context: 'staging',
   namespaces: ['team-a'],
@@ -53,7 +63,7 @@ test('first administrator needs the setup link, and it works once', async () => 
   assert.equal(made.status, 200);
   admin = made.cookie;
   assert.equal((await call(null, 'POST', '/auth/setup', { ...body, username: 'evil', token })).status, 409);
-  assert.equal(statSync(path.join(process.env.KUBEGLASS_HOME, 'auth.json')).mode & 0o777, 0o600);
+  assert.equal(statSync(dbFile()).mode & 0o777, 0o600);
 });
 
 test('API needs a valid token', async () => {
@@ -235,7 +245,7 @@ test('the audit log records who did what, and only admins can read it', async ()
   ]);
   assert.equal(entries[4].replicas, 3);
   assert.equal(entries[0].container, 'app');
-  assert.equal(statSync(path.join(process.env.KUBEGLASS_HOME, 'audit.log')).mode & 0o777, 0o600);
+  assert.equal(statSync(dbFile()).mode & 0o777, 0o600);
 });
 
 // Tries one action on one kind as `dev`. True unless the access rules refuse it.
@@ -502,8 +512,8 @@ test('signing out ends the session itself, with its streams', async () => {
   assert.deepEqual([(await call(other, 'GET', '/contexts')).status, kept.readyState], [200, WebSocket.OPEN]);
   kept.close();
 
-  const { secret, endedSessions } = JSON.parse(readFileSync(path.join(process.env.KUBEGLASS_HOME, 'auth.json')));
-  assert.equal(Object.keys(endedSessions).length, 1);
+  const secret = query("SELECT value FROM settings WHERE key = 'secret'")[0].value;
+  assert.equal(query('SELECT * FROM ended_sessions').length, 1);
   const { sub, v } = jwt.decode(other.split('=')[1]);
   const mint = (options) => `kubeglass_session=${jwt.sign({ v }, secret, { subject: sub, ...options })}`;
   assert.equal((await call(mint({ expiresIn: 60 }), 'GET', '/contexts')).status, 401, 'tokens that cannot be ended are refused');
@@ -549,7 +559,7 @@ test('the audit log also records forwards and administration', async () => {
   await call(admin, 'PUT', '/clusters', { context: 'staging', name: '' });
   await signIn('root');
   assert.deepEqual([(await latest()).action, (await latest()).address], ['signin', undefined]);
-  assert.ok(!readFileSync(path.join(process.env.KUBEGLASS_HOME, 'audit.log'), 'utf8').includes('super secret'));
+  assert.ok(!JSON.stringify(query('SELECT * FROM audit')).includes('super secret'));
 });
 
 test('password changes end other sessions', async () => {

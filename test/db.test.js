@@ -1,0 +1,93 @@
+import { after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+
+const root = mkdtempSync(path.join(tmpdir(), 'kubeglass-db-'));
+after(() => rmSync(root, { recursive: true }));
+
+const home = (name, files = {}) => {
+  const dir = path.join(root, name);
+  mkdirSync(dir);
+  for (const [file, text] of Object.entries(files)) writeFileSync(path.join(dir, file), text);
+  return dir;
+};
+// Each start gets its own process, like the real thing. `code` sees the database module as `db` and returns something to print.
+const start = (dir, code) => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
+  console.log = console.warn = () => {};
+  const db = await import(${JSON.stringify(new URL('../server/db.js', import.meta.url).href)});
+  process.stdout.write(JSON.stringify(await (async () => { ${code} })() ?? null));
+`], { env: { ...process.env, KUBEGLASS_HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }));
+
+const OLD = {
+  secret: 'old-secret',
+  timezone: 'Asia/Kolkata',
+  users: [
+    { id: '1', username: 'root', name: 'Root', password: 'salt:hash', version: 3, admin: true, grants: [], email: 'gone@example.com' },
+    { id: '2', username: 'dev', password: 'salt:hash2', version: 1, admin: false, active: false, grants: [{ context: 'uat', namespaces: ['a', 'b'], permissions: { pods: ['view', 'logs'] } }, { context: 'prod', namespaces: '*', permissions: { pods: ['view'] } }] },
+  ],
+  clusterNames: { uat: 'UAT' },
+  removedClusters: ['old', 'uat'],
+  endedSessions: { live: Date.now() + 60000, over: 1 },
+};
+const LOG = ['{"at":"2026-12-29T10:00:00.000Z","user":"root","action":"delete","context":"uat","kind":"pods","namespace":"a","name":"web"}', '{"cut sho', '{"at":"2026-12-29T11:00:00.000Z","user":"dev","action":"shell","context":"uat","kind":"pods","namespace":"a","name":"web","container":"app"}', ''].join('\n');
+
+test('data from before the database is moved in once', () => {
+  const dir = home('move', { 'auth.json': JSON.stringify(OLD), 'audit.log': LOG });
+  const read = 'return { state: db.loadState(), audit: db.findAudit({ limit: 10 }) }';
+  const { state, audit } = start(dir, read);
+  assert.equal(state.secret, 'old-secret', 'sessions keep working');
+  assert.deepEqual(state.users, [
+    { id: '1', username: 'root', name: 'Root', password: 'salt:hash', admin: true, active: true, version: 3, grants: [] },
+    { id: '2', username: 'dev', name: '', password: 'salt:hash2', admin: false, active: false, version: 1, grants: OLD.users[1].grants },
+  ]);
+  assert.deepEqual([state.clusterNames, state.hiddenClusters.toSorted(), Object.keys(state.endedSessions)], [{ uat: 'UAT' }, ['old', 'uat'], ['live']]);
+  assert.deepEqual(audit.entries.map((e) => [e.at, e.action, e.container]), [['2026-12-29T11:00:00.000Z', 'shell', 'app'], ['2026-12-29T10:00:00.000Z', 'delete', undefined]]);
+  assert.equal(readFileSync(path.join(dir, 'auth.json.bak'), 'utf8'), JSON.stringify(OLD));
+  assert.equal(readFileSync(path.join(dir, 'audit.log.bak'), 'utf8'), LOG);
+  assert.deepEqual([existsSync(path.join(dir, 'auth.json')), existsSync(path.join(dir, 'audit.log'))], [false, false]);
+  assert.equal(statSync(path.join(dir, 'kubeglass.db')).mode & 0o777, 0o600);
+  assert.deepEqual(start(dir, read), { state, audit }, 'the next start finds the same');
+});
+
+test('a failed move changes nothing and stops startup', () => {
+  const dir = home('broken', { 'auth.json': '{"secret":', 'audit.log': LOG });
+  assert.throws(() => start(dir, ''), /Cannot read .*auth\.json/);
+  assert.equal(readFileSync(path.join(dir, 'auth.json'), 'utf8'), '{"secret":');
+  assert.ok(existsSync(path.join(dir, 'audit.log')));
+  writeFileSync(path.join(dir, 'auth.json'), JSON.stringify(OLD));
+  assert.equal(start(dir, 'return db.loadState().users.length'), 2, 'works once the file is repaired');
+});
+
+test('a new installation starts empty with its own secret', () => {
+  const [a, b] = ['new-a', 'new-b'].map((name) => home(name));
+  const secret = start(a, 'return db.loadState().secret');
+  assert.equal(secret.length, 96);
+  assert.equal(start(a, 'return db.loadState().secret'), secret);
+  assert.notEqual(start(b, 'return db.loadState().secret'), secret);
+});
+
+test('changes are stored whole or not at all', () => {
+  const dir = home('whole', { 'auth.json': JSON.stringify(OLD) });
+  const error = start(dir, `
+    const users = db.loadState().users;
+    try { db.saveUsers([...users, { ...users[0], id: '3' }]); } catch (err) { return err.message; }`);
+  assert.match(error, /UNIQUE/);
+  assert.deepEqual(start(dir, 'return db.loadState().users.map((u) => [u.username, u.grants.length])'), [['root', 0], ['dev', 2]]);
+});
+
+test('the audit log is searched by words, action and time', () => {
+  const dir = home('search');
+  const found = start(dir, `
+    const at = (h) => new Date(Date.UTC(2026, 11, 29, h)).toISOString();
+    db.addAudit({ at: at(1), user: 'root', action: 'edit', context: 'uat', kind: 'configmaps', namespace: 'a', name: 'settings', changed: ['data.LEVEL'] });
+    db.addAudit({ at: at(2), user: 'dev', action: 'delete', context: 'prod', kind: 'pods', namespace: 'b', name: '100%_web' });
+    db.addAudit({ at: at(3), user: 'root', action: 'access', target: 'dev', clusters: [{ context: 'uat', change: 'added' }] });
+    const names = (f) => { const r = db.findAudit({ limit: 10, ...f }); return [r.matching, ...r.entries.map((e) => e.action)]; };
+    const ms = (h) => Date.UTC(2026, 11, 29, h);
+    return { all: names({}), one: names({ limit: 1 }), kind: names({ terms: [['configmap/settings']] }), both: names({ terms: [['root'], ['uat']] }), either: names({ terms: [['nothing', 'prod']] }),
+      literal: names({ terms: [['%_']] }), action: names({ action: 'delete' }), from: names({ from: ms(2) }), to: names({ to: ms(2) }) };`);
+  assert.deepEqual(found, { all: [3, 'access', 'delete', 'edit'], one: [3, 'access'], kind: [1, 'edit'], both: [2, 'access', 'edit'], either: [1, 'delete'], literal: [1, 'delete'], action: [1, 'delete'], from: [2, 'access', 'delete'], to: [1, 'edit'] });
+});

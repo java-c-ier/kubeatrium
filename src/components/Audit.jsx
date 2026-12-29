@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollText, Search } from 'lucide-react';
 import { api } from '../api.js';
 import { KINDS } from '../../shared/kinds.js';
@@ -12,6 +12,25 @@ import Select from './Select.jsx';
 import ErrorBox from './ErrorBox.jsx';
 
 const POLL_MS = 30000;
+const PAGE = 200;
+const MAX_ROWS = 1000; // what the server returns at most
+const TYPING_MS = 250;
+
+const PERIODS = [
+  { value: '', label: 'Any time' },
+  { value: '0', label: 'Today' },
+  { value: '6', label: 'Last 7 days' },
+  { value: '29', label: 'Last 30 days' },
+  { value: 'dates', label: 'Choose dates' },
+];
+// Midnight in the browser's time zone, `days` after today or after `date` (yyyy-mm-dd).
+const midnight = (days, date) => {
+  const d = date ? new Date(`${date}T00:00`) : new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + days);
+  return d.toISOString();
+};
+
 const LABELS = {
   ...Object.fromEntries(['edit', 'delete', 'scale', 'restart', 'shell', 'reveal', 'forward'].map((a) => [a, ACTIONS[a].label])),
   'forward-stop': 'Stop forward',
@@ -38,21 +57,41 @@ const details = (e) => [DETAILS[e.action]?.(e), ruleChanges(e), e.changed?.join(
 
 export default function Audit() {
   const [search, setSearch] = useState('');
+  const [q, setQ] = useState(''); // what was typed, once typing pauses
   const [action, setAction] = useState('');
-  const { data, error } = usePoll(() => api('/audit'), [], { interval: POLL_MS });
+  const [period, setPeriod] = useState('');
+  const [dates, setDates] = useState({ from: '', to: '' });
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(search.trim()), TYPING_MS);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  const terms = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = (data?.entries || []).filter((e) => {
-    if (action && e.action !== action) return false;
-    const text = [e.user, what(e), details(e), e.namespace, ...clustersOf(e), clusterNames(e), e.error].join(' ').toLowerCase();
-    return terms.every((t) => text.includes(t));
-  });
+  const filters = useMemo(() => {
+    if (period !== 'dates') return { q, action, from: period && midnight(-Number(period)) };
+    return { q, action, from: dates.from && midnight(0, dates.from), to: dates.to && midnight(1, dates.to) };
+  }, [q, action, period, dates]);
+  useEffect(() => setLimit(PAGE), [filters]);
+  const { data: fresh, error } = usePoll(() => api('/audit', { query: { ...filters, limit } }), [filters, limit], { interval: POLL_MS });
+  // The last answer stays while the next one loads, so the table does not blink on every filter change.
+  const last = useRef(null);
+  if (fresh) last.current = fresh;
+  const data = fresh || last.current;
+  const rows = data?.entries || [];
+  const filtered = !!(q || action || filters.from || filters.to);
 
   return (
     <section className="page">
       <header className="page-header">
-        <span className="muted">{data && countOf(rows.length, 'entry', 'entries')}</span>
+        <span className="muted">{data && countOf(data.matching, 'entry', 'entries')}</span>
         <div className="audit-filters">
+          {period === 'dates' && (
+            <>
+              <input type="date" aria-label="From" title="From" max={dates.to || undefined} value={dates.from} onChange={(e) => setDates((d) => ({ ...d, from: e.target.value }))} />
+              <input type="date" aria-label="To" title="To" min={dates.from || undefined} value={dates.to} onChange={(e) => setDates((d) => ({ ...d, to: e.target.value }))} />
+            </>
+          )}
+          <Select label="Time" value={period} onChange={setPeriod} options={PERIODS} />
           <Select label="Action" value={action} onChange={setAction} options={[{ value: '', label: 'All actions' }, ...Object.entries(LABELS).map(([value, label]) => ({ value, label }))]} />
           <div className="filter">
             <Search size={14} />
@@ -65,8 +104,8 @@ export default function Audit() {
         <table className="table">
           <thead><tr><th>Time ({zoneOffset()})</th><th>User</th><th>Action</th><th>Resource</th><th>Namespace</th><th>Cluster</th><th>Result</th></tr></thead>
           <tbody>
-            {rows.map((e, i) => (
-              <tr key={`${e.at}/${i}`}>
+            {rows.map((e) => (
+              <tr key={e.id}>
                 <td className="num">{formatTime(e.at)} <span className="muted small">{age(e.at)} ago</span></td>
                 <td className="name">{e.user}</td>
                 <td>{LABELS[e.action] || e.action} <span className="muted">{details(e)}</span></td>
@@ -79,8 +118,13 @@ export default function Audit() {
           </tbody>
         </table>
         {!data && !error && <div className="muted pad">Loading…</div>}
-        {data && rows.length === 0 && <div className="empty"><ScrollText size={28} />{data.total ? 'No entries match these filters' : 'Nothing recorded yet. Sign-ins and changes will appear here.'}</div>}
-        {data && data.total > data.entries.length && <div className="muted small pad">Showing the newest {data.entries.length} of {data.total} entries. The full log is in {data.file}.</div>}
+        {data && rows.length === 0 && <div className="empty"><ScrollText size={28} />{filtered ? 'No entries match these filters' : 'Nothing recorded yet. Sign-ins and changes will appear here.'}</div>}
+        {data && data.matching > rows.length && (
+          <div className="audit-more muted">
+            Showing the newest {rows.length} of {data.matching}.
+            {rows.length < MAX_ROWS ? <button className="btn" onClick={() => setLimit((n) => Math.min(n + PAGE, MAX_ROWS))}>Show more</button> : ' Narrow it down with the filters to see older ones.'}
+          </div>
+        )}
       </div>
     </section>
   );

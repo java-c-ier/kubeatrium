@@ -90,9 +90,13 @@ Everyone else starts with nothing and gets access through rules, which administr
 - **Edit** on anything that runs pods is powerful: its user can run any container in the namespace and read its secrets. Unless the cluster enforces [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-admission/), such a pod can also take over the node it runs on.
 - kubeglass always talks to the cluster with *your* kubeconfig. Its rules limit what people do through kubeglass, not what they can do with their own `kubectl`.
 
-The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in or out, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell and single wrong passwords are not recorded. Entries are appended to `~/.kubeglass/audit.log`, one JSON object per line. kubeglass never trims that file, and anyone who can write to it can change it.
+The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in or out, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell and single wrong passwords are not recorded. Search it by words, action and date. kubeglass never deletes entries, but anyone who can write to its database can change them.
 
-Users are stored in `~/.kubeglass/auth.json` (or `$KUBEGLASS_HOME`), with passwords hashed by scrypt. If every administrator is locked out, delete that file and restart; this removes all users and rules.
+Users, access rules, cluster names and the audit log are stored in a SQLite database, `~/.kubeglass/kubeglass.db` (or in `$KUBEGLASS_HOME`), with passwords hashed by scrypt. It also holds the key that signs sessions, so keep it private. To back it up, stop kubeglass and copy the file. Only one kubeglass can use it at a time.
+
+Older versions kept this in `auth.json` and `audit.log`. They are moved into the database on the first start and kept as `.bak` files, which you can delete once everything works.
+
+If every administrator is locked out, stop kubeglass, delete `kubeglass.db` and any files whose names start with `kubeglass.db-`, and start it again. This removes all users, rules and the audit log.
 
 To share kubeglass, run it on one machine behind a reverse proxy that terminates HTTPS, passes the original `Host` header and supports WebSockets, and start it with `--public-url`. Port forwards open on the machine running kubeglass, so remote users can't reach them.
 
@@ -125,6 +129,7 @@ Layout:
 | `server/auth.js` | users, passwords and JWT sessions |
 | `server/overview.js` | the Overview page's numbers, from full lists |
 | `server/audit.js` | audit log |
+| `server/db.js` | SQLite storage for users, rules, settings and the audit log |
 | `server/kube.js` | kubeconfig contexts and generic resource CRUD |
 | `server/streams.js` | logs, exec and port-forward |
 | `server/metrics.js` | metrics sampler and usage history |
