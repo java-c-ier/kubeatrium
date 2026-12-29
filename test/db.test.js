@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 
 const root = mkdtempSync(path.join(tmpdir(), 'kubeglass-db-'));
 after(() => rmSync(root, { recursive: true }));
@@ -59,6 +60,32 @@ test('after stopping, the database file alone is a complete backup', () => {
   const copy = home('restored');
   copyFileSync(path.join(dir, 'kubeglass.db'), path.join(copy, 'kubeglass.db'));
   assert.deepEqual(start(copy, 'return [db.loadState().users.length, db.findAudit({ limit: 10 }).matching]'), [2, 2]);
+});
+
+// How often `text` occurs in the raw database files, whether SQLite still counts it as data or not.
+const traces = (dir, text) => ['kubeglass.db', 'kubeglass.db-wal'].map((f) => path.join(dir, f)).filter((f) => existsSync(f)).reduce((n, f) => n + readFileSync(f, 'latin1').split(text).length - 1, 0);
+
+test('deleted users leave no traces in the files, also while running', () => {
+  const dir = home('erase', { 'auth.json': JSON.stringify(OLD) });
+  const counts = start(dir, `
+    const { readFileSync, existsSync } = await import('node:fs');
+    const count = (text) => ['', '-wal'].map((s) => ${JSON.stringify(path.join(root, 'erase', 'kubeglass.db'))} + s).filter(existsSync).reduce((n, f) => n + readFileSync(f, 'latin1').split(text).length - 1, 0);
+    const before = count('salt:hash2');
+    const [admin] = db.loadState().users;
+    db.saveUsers([{ ...admin, password: 'salt:new' }]);
+    return [before > 0, count('salt:hash2'), count('salt:hash'), count('salt:new') > 0];`);
+  assert.deepEqual(counts, [true, 0, 0, true]);
+});
+
+test('traces left by the first database version are erased once', () => {
+  const dir = home('upgrade', { 'auth.json': JSON.stringify(OLD) });
+  start(dir, '');
+  const old = new DatabaseSync(path.join(dir, 'kubeglass.db'));
+  old.exec("PRAGMA secure_delete = OFF; DELETE FROM users WHERE id = '2'; PRAGMA user_version = 1;");
+  old.close();
+  assert.ok(traces(dir, 'salt:hash2') > 0, 'the test needs traces to erase');
+  assert.deepEqual(start(dir, 'return db.loadState().users.map((u) => u.username)'), ['root']);
+  assert.equal(traces(dir, 'salt:hash2'), 0);
 });
 
 test('a failed move changes nothing and stops startup', () => {

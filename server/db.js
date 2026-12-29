@@ -10,7 +10,7 @@ const FILE = path.join(DIR, 'kubeglass.db');
 // Where kubeglass kept its data before it had a database.
 const OLD_USERS = path.join(DIR, 'auth.json');
 const OLD_AUDIT = path.join(DIR, 'audit.log');
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2; // 1 had the same tables, but could hold traces of deleted data
 
 const db = open();
 
@@ -19,7 +19,7 @@ function open() {
   closeSync(openSync(FILE, 'a', 0o600)); // SQLite would create it readable by others, and gives its side files the same mode
   chmodSync(FILE, 0o600);
   const opened = new DatabaseSync(FILE, { timeout: 5000 });
-  opened.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;');
+  opened.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;');
   return opened;
 }
 
@@ -40,11 +40,20 @@ prepareSchema();
 // SQLite keeps recent changes in a side file until the database is closed. Closing it means one file holds everything.
 process.on('exit', () => db.close());
 
+// Overwrites what earlier versions of changed rows left in the side file. Deleted rows themselves are overwritten by secure_delete.
+function eraseLeftovers() {
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+}
+
 function prepareSchema() {
+  const { user_version: version } = db.prepare('PRAGMA user_version').get();
+  if (version > SCHEMA_VERSION) throw new Error(`${FILE} was written by a newer kubeglass. Update kubeglass to use it.`);
+  if (version === 1) {
+    db.exec(`VACUUM; PRAGMA user_version = ${SCHEMA_VERSION}`); // rewrites the file without the space deleted rows left behind
+    eraseLeftovers();
+  }
   const moved = transaction(() => {
-    const { user_version: version } = db.prepare('PRAGMA user_version').get();
-    if (version > SCHEMA_VERSION) throw new Error(`${FILE} was written by a newer kubeglass. Update kubeglass to use it.`);
-    if (version === SCHEMA_VERSION) return [];
+    if (version > 0) return [];
     db.exec(`
       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
       CREATE TABLE users (
@@ -119,7 +128,10 @@ function writeEndedSession(id, expires) {
   db.prepare('INSERT OR REPLACE INTO ended_sessions VALUES (?, ?)').run(id, expires);
 }
 
-export const saveUsers = (users) => transaction(() => writeUsers(users));
+export function saveUsers(users) {
+  transaction(() => writeUsers(users));
+  eraseLeftovers(); // a deleted user or an old password must not stay readable in the files
+}
 export const saveClusters = (names, hidden) => transaction(() => writeClusters(names, hidden));
 export const saveEndedSession = (id, expires) => transaction(() => {
   db.prepare('DELETE FROM ended_sessions WHERE expires <= ?').run(Date.now()); // their tokens have expired anyway
