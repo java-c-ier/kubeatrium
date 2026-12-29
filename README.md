@@ -4,9 +4,9 @@ A fast, local Kubernetes dashboard in your browser, in the spirit of Lens. It re
 
 ## Features
 
-- **All your clusters** from `$KUBECONFIG` / `~/.kube/config`, in a Lens-style hotbar. EKS, GKE, AKS, kind, Docker Desktop and anything with an exec auth plugin work out of the box.
+- **All your clusters** from `$KUBECONFIG` and every config file in `~/.kube`, in a Lens-style hotbar. EKS, GKE, AKS, kind, Docker Desktop and anything with an exec auth plugin work out of the box.
 - **Cluster overview**: node, pod and workload counts, pod status breakdown, workloads that aren't fully ready, pods needing attention and recent warning events, for the whole cluster or one namespace.
-- **Browse**: Nodes, Namespaces, Events, Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, ConfigMaps, Secrets, HPA, Services, Ingresses, PVCs, PVs and StorageClasses. Lists are sortable and searchable (press `/`) and refresh every 5 seconds.
+- **Browse**: Nodes, Namespaces, Events, Pods, Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs, ConfigMaps, Secrets, HPA, Services, Ingresses, PVCs, PVs and StorageClasses. Lists are sortable and searchable (press `/`) and refresh every 10 seconds while they are open.
 - **Resource usage** (the `kubectl top` equivalent, needs [metrics-server](#resource-usage)):
   - CPU and memory columns on Pods, Nodes, Deployments, StatefulSets and DaemonSets, shown against limits, requests or allocatable.
   - Cluster CPU and memory on the overview, with the top pods by CPU and by memory.
@@ -17,27 +17,37 @@ A fast, local Kubernetes dashboard in your browser, in the spirit of Lens. It re
 - **Logs**: live follow, filter with highlighting, previous container, timestamps, tail size and download.
 - **Shell**: an interactive terminal into any container (xterm.js).
 - **Port forwarding** from a pod or service port to localhost with one click, with a list of active forwards.
-- **Safe writes**: delete, scale and rollout restart, each behind a confirmation dialog. On production contexts (name contains `prod`) you must type the resource name to confirm, and opening a shell asks first.
-- **Light and dark themes**: follows your OS by default, with a toggle in the sidebar.
+- **Edit YAML**: change a live resource in its YAML tab. You review the changed lines before saving, misspelled fields are refused, and so is a save over someone else's change to the same field. Pods pick the change up: a workload restarts its own, and a ConfigMap or Secret restarts the Deployments, StatefulSets and DaemonSets that use it, where the user has Restart access.
+- **Safe writes**: delete, scale and rollout restart, each behind a confirmation dialog. On production contexts (name contains `prod`) each dialog shows a warning, deleting and saving YAML also need the resource name typed in, and opening a shell asks first.
+- **Users and access rules**: administrators choose, per user, which clusters, namespaces, resources and actions are allowed ([details](#users-and-access)).
+- **Light and dark themes**: follows your OS by default, with a toggle in the top bar.
+- **Your local time**: times use your browser's time zone and a 12-hour clock; YAML keeps the cluster's original UTC values.
 
 ## Install and run
 
-Requires Node.js 20+ and whatever auth tools your kubeconfig uses (for example the `aws` CLI for EKS).
+Requires Node.js 22.19+ and whatever auth tools your kubeconfig uses (for example the `aws` CLI for EKS). It also needs [Yarn](https://yarnpkg.com) 4; `corepack enable` provides the version named in `package.json`.
 
 ```sh
-npx kubeglass            # once published to npm
-# or from source:
-npm install
-npm start
+yarn install
+yarn start
 ```
 
-kubeglass starts on port 7878, or the next free port if that one is busy, and opens your browser automatically.
+kubeglass starts on port 7878, or the next free port if that one is busy, and opens your browser automatically. The first start opens a setup link where you create the administrator account.
 
 ```
-kubeglass --port 9000    # preferred port
-kubeglass --no-open      # don't open a browser
-kubeglass --dev          # development mode with hot reload
+yarn start --port 9000    # preferred port
+yarn start --no-open      # don't open a browser
+yarn start --public-url https://kube.example.com   # shared through a reverse proxy
+yarn dev                  # development mode with hot reload
 ```
+
+## Several kubeconfig files
+
+kubeglass reads `$KUBECONFIG` (or `~/.kube/config`) and every other config file directly inside `~/.kube`. After adding or changing one, use **Reload kubeconfig** on the Clusters page.
+
+In the **Admin panel**, under **Clusters**, administrators can rename or hide clusters. A new name only changes what kubeglass shows; access rules, kubectl commands and the kubeconfig file keep the original. Hiding a cluster hides it from everyone and blocks access through kubeglass, but changes neither the cluster nor the kubeconfig file. Show it again from the same place.
+
+Files are kept apart, not merged, because clusters often share names such as `kubernetes-admin@kubernetes`. Clusters from the other files are shown as `name [file]`, access rules refer to them that way, and the kubectl commands shown include `--kubeconfig`. A cluster counts as production when its name or its file's name contains `prod`. Access rules for **All clusters** also cover clusters you add later.
 
 ## Resource usage
 
@@ -55,19 +65,55 @@ kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/late
 
 kubeglass samples metrics every 15 seconds and keeps 15 minutes of history in memory for the trend lines. Sampling starts when you open a cluster and stops after 5 minutes without anyone viewing it. History resets when kubeglass restarts.
 
+## Users and access
+
+Administrators can do everything. In the **Admin panel**, under **Users**, they add users, edit their details and role, reset passwords, and make accounts active or inactive. Everyone can change their own password from the account menu at the top right.
+
+Everyone else starts with nothing and gets access through rules, which administrators set under **Access**. A rule names a cluster (or all), its namespaces (or all), and the allowed actions for each resource:
+
+| Action | Applies to |
+| --- | --- |
+| View | every resource |
+| Reveal | secret values; without it users see only the key names |
+| Logs, Shell | pods |
+| Forward | pods and services |
+| Scale | Deployments and StatefulSets |
+| Restart | Deployments, StatefulSets and DaemonSets |
+| Edit | the YAML of every resource except events and secrets; only administrators edit secrets |
+| Delete | every resource except events |
+
+- Rules add up. Nothing is allowed unless a rule allows it.
+- Rules can't overlap: a user has either **All clusters** rules or rules for single clusters, and only one rule for the same cluster and namespaces.
+- Nodes, persistent volumes and storage classes don't belong to a namespace, so they need a rule for all namespaces.
+- Changes apply to the next request, and end logs, shells and port forwards the user may no longer use.
+- **Shell** also exposes secrets mounted in the pod.
+- **Edit** on anything that runs pods is powerful: its user can run any container in the namespace and read its secrets. Unless the cluster enforces [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-admission/), such a pod can also take over the node it runs on.
+- kubeglass always talks to the cluster with *your* kubeconfig. Its rules limit what people do through kubeglass, not what they can do with their own `kubectl`.
+
+The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in or out, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell and single wrong passwords are not recorded. Entries are appended to `~/.kubeglass/audit.log`, one JSON object per line. kubeglass never trims that file, and anyone who can write to it can change it.
+
+Users are stored in `~/.kubeglass/auth.json` (or `$KUBEGLASS_HOME`), with passwords hashed by scrypt. If every administrator is locked out, delete that file and restart; this removes all users and rules.
+
+To share kubeglass, run it on one machine behind a reverse proxy that terminates HTTPS, passes the original `Host` header and supports WebSockets, and start it with `--public-url`. Port forwards open on the machine running kubeglass, so remote users can't reach them.
+
 ## Security
 
-- The server only listens on `127.0.0.1` and rejects requests whose `Host` isn't localhost (DNS-rebinding protection).
-- Each start generates a random session token. Only the login link opened or printed at startup sets the session cookie (HttpOnly, SameSite=Strict), so other websites in your browser can't call the API.
+- The server only listens on `127.0.0.1` and rejects requests whose `Host` isn't localhost or your `--public-url` (DNS-rebinding protection).
+- Signing in sets a JWT in an HttpOnly, SameSite=Strict cookie that lasts 12 hours. It only identifies the user; access rules are checked on the server for every request.
+- Signing out ends the session on the server, along with its logs and shells, so a copy of the cookie stops working. Changing a password signs out that user's other sessions.
+- Five wrong passwords lock a username for a minute. Behind `--public-url`, the lock applies per caller address, so make the proxy append the address it sees to `X-Forwarded-For`. Without that header everyone counts as one caller.
+- Port forwards open at `127.0.0.1` while kubeglass runs at `localhost`, because browsers send cookies to every port of a host. Don't open a forward at the same host name as kubeglass.
+- Other pages cannot show kubeglass in a frame.
 - Cross-origin writes and WebSocket connections are rejected.
 - Your kubeconfig and credentials never leave your machine. kubeglass talks directly to your API servers using the official `@kubernetes/client-node`.
 
 ## Development
 
 ```sh
-npm install
-npm run dev:server   # backend + Vite with hot reload, on one port
-npm run build        # production build into dist/
+yarn install
+yarn dev              # live server: UI changes appear on save, server changes restart it
+yarn build            # production build into dist/
+yarn test             # access rules, editing, audit log and more, against a fake cluster
 ```
 
 Layout:
@@ -75,11 +121,17 @@ Layout:
 | Path | What |
 | --- | --- |
 | `bin/kubeglass.js` | CLI entry: args, start server, open browser |
-| `server/index.js` | Express API, auth, WebSocket routing |
+| `server/index.js` | Express API, permission checks, WebSocket routing |
+| `server/auth.js` | users, passwords and JWT sessions |
+| `server/overview.js` | the Overview page's numbers, from full lists |
+| `server/audit.js` | audit log |
 | `server/kube.js` | kubeconfig contexts and generic resource CRUD |
 | `server/streams.js` | logs, exec and port-forward |
 | `server/metrics.js` | metrics sampler and usage history |
 | `shared/kinds.js` | resource kinds known to both server and UI |
+| `shared/permissions.js` | actions and access rule evaluation |
+| `shared/edit.js` | what a YAML edit may change, and what it changed |
+| `shared/status.js`, `shared/usage.js` | pod health and resource usage rules |
 | `shared/quantity.js` | Kubernetes CPU and memory quantity parsing |
 | `src/` | React UI |
 
@@ -88,8 +140,9 @@ Layout:
 - Desktop app (Electron) for macOS, Linux and Windows
 - Homebrew tap (`brew install <tap>/kubeglass`)
 - Custom resources (CRDs)
-- YAML edit and apply
 
 ## License
 
-Apache-2.0. Copyright 2026 Seeta Ramayya Vadali.
+Apache-2.0. Copyright 2026 Seeta Ramayya Vadali. Modifications copyright 2026 Jimut Kumar Sahoo.
+
+Maintained by [Jimut Kumar Sahoo](https://github.com/java-c-ier). Based on the original [kubeglass](https://github.com/Seetaramayya/kubeglass) by Seeta Ramayya Vadali, and changed substantially since.
