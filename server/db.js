@@ -37,6 +37,8 @@ function transaction(run) {
 }
 
 prepareSchema();
+// SQLite keeps recent changes in a side file until the database is closed. Closing it means one file holds everything.
+process.on('exit', () => db.close());
 
 function prepareSchema() {
   const moved = transaction(() => {

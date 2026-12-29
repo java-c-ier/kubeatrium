@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -50,6 +50,15 @@ test('data from before the database is moved in once', () => {
   assert.deepEqual([existsSync(path.join(dir, 'auth.json')), existsSync(path.join(dir, 'audit.log'))], [false, false]);
   assert.equal(statSync(path.join(dir, 'kubeglass.db')).mode & 0o777, 0o600);
   assert.deepEqual(start(dir, read), { state, audit }, 'the next start finds the same');
+});
+
+test('after stopping, the database file alone is a complete backup', () => {
+  const dir = home('stopped', { 'auth.json': JSON.stringify(OLD), 'audit.log': LOG });
+  start(dir, 'process.exitCode = 0; setImmediate(() => process.exit()); return null;');
+  assert.equal(existsSync(path.join(dir, 'kubeglass.db-wal')), false);
+  const copy = home('restored');
+  copyFileSync(path.join(dir, 'kubeglass.db'), path.join(copy, 'kubeglass.db'));
+  assert.deepEqual(start(copy, 'return [db.loadState().users.length, db.findAudit({ limit: 10 }).matching]'), [2, 2]);
 });
 
 test('a failed move changes nothing and stops startup', () => {

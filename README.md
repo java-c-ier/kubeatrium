@@ -92,7 +92,7 @@ Everyone else starts with nothing and gets access through rules, which administr
 
 The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in or out, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell and single wrong passwords are not recorded. Search it by words, action and date. kubeglass never deletes entries, but anyone who can write to its database can change them.
 
-Users, access rules, cluster names and the audit log are stored in a SQLite database, `~/.kubeglass/kubeglass.db` (or in `$KUBEGLASS_HOME`), with passwords hashed by scrypt. It also holds the key that signs sessions, so keep it private. To back it up, stop kubeglass and copy the file. Only one kubeglass can use it at a time.
+Users, access rules, cluster names and the audit log are stored in a SQLite database, `~/.kubeglass/kubeglass.db` (or in `$KUBEGLASS_HOME`), with passwords hashed by scrypt. It also holds the key that signs sessions, so keep it private. To back it up, stop kubeglass and copy `kubeglass.db`, together with `kubeglass.db-wal` if that is still there after a crash: it then holds the latest changes. Only one kubeglass can use it at a time.
 
 Older versions kept this in `auth.json` and `audit.log`. They are moved into the database on the first start and kept as `.bak` files, which you can delete once everything works.
 
