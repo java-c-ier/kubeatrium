@@ -146,4 +146,4 @@ Layout:
 
 Apache-2.0. Copyright 2026 Seeta Ramayya Vadali. Modifications copyright 2026 Jimut Kumar Sahoo.
 
-Maintained by [Jimut Kumar Sahoo](https://github.com/java-c-ier). Based on the original [kubeglass](https://github.com/Seetaramayya/kubeglass) by Seeta Ramayya Vadali, and changed substantially since.
+Maintained by [Jimut Kumar Sahoo](https://github.com/java-c-ier).
