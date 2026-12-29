@@ -2,7 +2,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { HttpMethod, KubeConfig, KubernetesObjectApi, PatchStrategy, RequestContext } from '@kubernetes/client-node';
-import { fetch } from 'undici';
+import { Agent, fetch } from 'undici';
 import { LAST_APPLIED, changedFields, editable, isMap, patchBetween } from '../shared/edit.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 
@@ -56,6 +56,7 @@ function addContexts(found, kc, file, isMain) {
 
 export function reloadKubeconfig() {
   contexts = loadContexts();
+  for (const { closeConnections } of clients.values()) closeConnections();
   clients.clear();
 }
 
@@ -84,10 +85,32 @@ export function configFor(context) {
     const { clusters, users, contexts: all } = source.kc;
     const kc = new KubeConfig();
     kc.loadFromOptions({ clusters, users, contexts: all, currentContext: source.name });
-    entry = { kc, objects: kc.makeApiClient(KubernetesObjectApi) };
+    entry = { kc, closeConnections: reuseConnections(kc), objects: kc.makeApiClient(KubernetesObjectApi) };
     clients.set(context, entry);
   }
   return entry;
+}
+
+const KEEP_ALIVE_MS = 30000; // longer than the UI's polling interval, shorter than common load balancer timeouts
+
+// The client library opens a new connection, with a full TLS handshake, for every request. This makes it keep one pool per
+// cluster, replaced only when the address or credentials change, as happens with short-lived certificates.
+function reuseConnections(kc) {
+  let pool;
+  let key;
+  const create = kc.createDispatcher.bind(kc);
+  const close = () => pool?.close().catch(() => {}); // lets running requests finish
+  kc.createDispatcher = (cluster, agentOptions) => {
+    const options = kc.createDispatcherOptions(cluster, agentOptions);
+    const next = JSON.stringify(options);
+    if (next !== key) {
+      close();
+      key = next;
+      pool = options.type === 'agent' ? new Agent({ connect: options.connect, keepAliveTimeout: KEEP_ALIVE_MS }) : create(cluster, agentOptions);
+    }
+    return pool;
+  };
+  return close;
 }
 
 export function kindDef(key) {
@@ -99,16 +122,15 @@ export function kindDef(key) {
 // `namespaces` is the list the caller may see, or undefined for the whole cluster.
 export async function listResources(context, key, { namespaces, labelSelector, fieldSelector } = {}) {
   const def = kindDef(key);
-  const { objects } = configFor(context);
   if (key === 'namespaces' && namespaces) return listNamespacesByName(context, namespaces);
-  const list = (ns) => objects.list(def.apiVersion, def.kind, ns, undefined, undefined, undefined, fieldSelector, labelSelector);
+  const list = (ns) => rawRequest(context, 'GET', key, ns, undefined, { query: { fieldSelector, labelSelector } });
   const results = await Promise.all((namespaces || [undefined]).map(list));
   return results.flatMap((res) => res.items).map((item) => listItem(key, slim({ ...item, apiVersion: def.apiVersion, kind: def.kind }, true)));
 }
 
 async function listNamespacesByName(context, names) {
   const found = await Promise.all(names.map((name) => readResource(context, 'namespaces', undefined, name).catch((err) => {
-    if (err.code === 404) return null; // allowed by a rule, but not in this cluster
+    if (err.status === 404) return null; // allowed by a rule, but not in this cluster
     throw err;
   })));
   return found.filter(Boolean);
@@ -117,14 +139,14 @@ async function listNamespacesByName(context, names) {
 // Cheap per-kind counts: list with limit=1 and read remainingItemCount instead of downloading everything.
 // `namespacesFor(kind)` returns the namespaces to count (undefined = all) and throws when the kind is off limits.
 export async function countResources(context, namespacesFor) {
-  const { objects } = configFor(context);
+  configFor(context); // refuses unknown and hidden clusters
   const entries = await Promise.all(
     Object.entries(KINDS).map(async ([key, def]) => {
       try {
         const namespaces = namespacesFor(key);
         if (key === 'namespaces' && namespaces) return [key, namespaces.length];
         const counts = await Promise.all((namespaces || [undefined]).map(async (ns) => {
-          const res = await objects.list(def.apiVersion, def.kind, ns, undefined, undefined, undefined, undefined, undefined, 1);
+          const res = await rawRequest(context, 'GET', key, ns, undefined, { query: { limit: 1 } });
           return res.items.length + (res.metadata?.remainingItemCount || 0);
         }));
         return [key, counts.reduce((a, b) => a + b, 0)];
@@ -137,8 +159,7 @@ export async function countResources(context, namespacesFor) {
 }
 
 export async function readResource(context, key, namespace, name) {
-  const def = kindDef(key);
-  const obj = await configFor(context).objects.read(spec(def, namespace, name));
+  const obj = await rawRequest(context, 'GET', key, namespace, name);
   return slim(obj, key === 'secrets'); // kubectl's annotation repeats a secret's values in plain sight
 }
 
@@ -162,9 +183,8 @@ const restartSpec = () => ({ template: { metadata: { annotations: { 'kubectl.kub
 
 // The workloads whose pods read this ConfigMap or Secret, as [{ key, name }]. Running pods keep the old values until restarted.
 export async function workloadsUsing(context, key, namespace, name) {
-  const { objects } = configFor(context);
   const lists = await Promise.all([...RESTARTABLE].map(async (kind) => {
-    const { items } = await objects.list(KINDS[kind].apiVersion, KINDS[kind].kind, namespace);
+    const { items } = await rawRequest(context, 'GET', kind, namespace);
     return items.filter((w) => references(w.spec.template.spec, key).includes(name)).map((w) => ({ key: kind, name: w.metadata.name }));
   }));
   return lists.flat();
@@ -183,9 +203,8 @@ function references(pod, key) {
 }
 
 const EDIT_TRIES = 3;
-const EDIT_TIMEOUT_MS = 30000;
+const REQUEST_TIMEOUT_MS = 60000;
 
-// The object as the cluster has it. The typed client drops fields newer than itself, and an edit would then remove them.
 export async function readForEdit(context, key, namespace, name) {
   const obj = await rawRequest(context, 'GET', key, namespace, name);
   return { object: editable(obj), uid: obj.metadata.uid };
@@ -217,20 +236,25 @@ export async function editResource(context, key, namespace, name, patch, { origi
     if (stale.length) throw httpError(409, `Someone else changed ${stale.slice(0, 5).join(', ')} since you opened this. Copy your changes, cancel, and edit again.`);
     try {
       const { resourceVersion } = live.metadata;
-      return await rawRequest(context, 'PATCH', key, namespace, name, { ...change, metadata: { ...change.metadata, resourceVersion } });
+      return await rawRequest(context, 'PATCH', key, namespace, name, {
+        patch: { ...change, metadata: { ...change.metadata, resourceVersion } },
+        query: { fieldValidation: 'Strict', fieldManager: 'kubeglass' }, // a misspelled field is an error instead of being ignored
+      });
     } catch (err) {
       if (err.status !== 409 || attempt === EDIT_TRIES) throw err;
     }
   }
 }
 
-async function rawRequest(context, method, key, namespace, name, patch) {
+// Talks to the API directly, and returns objects as the cluster has them. The library's typed client is slower on long lists
+// and drops fields newer than itself, which an edit would then remove. Without `name` this lists, in one namespace or all.
+async function rawRequest(context, method, key, namespace, name, { patch, query = {} } = {}) {
   const { kc } = configFor(context);
   const def = kindDef(key);
   const root = def.apiVersion.includes('/') ? 'apis' : 'api';
-  const parts = [root, def.apiVersion, ...(def.namespaced ? ['namespaces', namespace] : []), def.plural || key, name];
-  // Strict: a misspelled field is an error instead of being ignored.
-  const url = `${kc.getCurrentCluster().server.replace(/\/$/, '')}/${parts.join('/')}${patch ? '?fieldValidation=Strict&fieldManager=kubeglass' : ''}`;
+  const parts = [root, def.apiVersion, ...(def.namespaced && namespace ? ['namespaces', namespace] : []), def.plural || key, ...(name ? [name] : [])];
+  const params = new URLSearchParams(Object.entries(query).filter(([, v]) => v));
+  const url = `${kc.getCurrentCluster().server.replace(/\/$/, '')}/${parts.join('/')}${params.size ? `?${params}` : ''}`;
   const request = new RequestContext(url, HttpMethod[method]);
   await kc.applySecurityAuthentication(request);
   const res = await fetch(url, {
@@ -238,7 +262,7 @@ async function rawRequest(context, method, key, namespace, name, patch) {
     headers: { ...request.getHeaders(), Accept: 'application/json', ...(patch && { 'Content-Type': PatchStrategy.MergePatch }) },
     body: patch && JSON.stringify(patch),
     dispatcher: request.getDispatcher(),
-    signal: AbortSignal.timeout(EDIT_TIMEOUT_MS),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   const text = await res.text();
   if (!res.ok) throw httpError(res.status, apiMessage(text)?.slice(0, 2000) || res.statusText);

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { api, resourcePath } from './api.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 import { countOf, forwardHost, isProd, kubectl, shortContext, storage, store } from './util.js';
-import { PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
+import { forgetData, PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
 import { Activity, LayoutDashboard, LayoutGrid, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
 import { KIND_ICONS } from './icons.js';
 import { toast } from './toast.jsx';
@@ -85,6 +85,7 @@ export default function App({ user, theme, onSession }) {
     }
   }, []);
   const rules = JSON.stringify([user.admin, user.grants]);
+  useEffect(() => forgetData, [rules]); // also when signing out
   useEffect(() => {
     loadContexts(); // again when an administrator changes this user's access
   }, [loadContexts, rules]);
@@ -109,10 +110,10 @@ export default function App({ user, theme, onSession }) {
   const namespaces = usePoll(
     () => api('/namespaces', { query: { context: contextName } }),
     [contextName],
-    { enabled: !!ctx, paused: !!page || !showNamespaces, interval: NAMESPACE_POLL_MS },
+    { enabled: !!ctx, paused: !!page || !showNamespaces, interval: NAMESPACE_POLL_MS, remember: `namespaces ${contextName}` },
   );
-  const metrics = usePoll(() => api('/metrics', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, paused: !!page || !showUsage, interval: METRICS_POLL_MS });
-  const counts = usePoll(() => api('/counts', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, paused: !!page, interval: COUNTS_POLL_MS });
+  const metrics = usePoll(() => api('/metrics', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, paused: !!page || !showUsage, interval: METRICS_POLL_MS, remember: `metrics ${contextName} ${namespace}` });
+  const counts = usePoll(() => api('/counts', { query: { context: contextName, namespace } }), [contextName, namespace], { enabled: !!ctx, paused: !!page, interval: COUNTS_POLL_MS, remember: `counts ${contextName} ${namespace}` });
 
   const connect = (name) => {
     setContextName(name);

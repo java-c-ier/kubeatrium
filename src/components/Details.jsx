@@ -31,7 +31,7 @@ export default function Details({ context, item, actions, refreshSignal }) {
     setPlain(null); // values never reappear on their own when coming back to the tab
   };
   const [tab, setTab] = useState('overview');
-  const { data: obj, error, refresh } = usePoll(() => api(resourcePath(item.kind, item.namespace, item.name), { query: { context } }), [context, item.kind, item.namespace, item.name]);
+  const { data: obj, error, refresh } = usePoll(() => api(resourcePath(item.kind, item.namespace, item.name), { query: { context } }), [context, item.kind, item.namespace, item.name], { remember: `item ${context} ${item.kind} ${item.namespace} ${item.name}` });
   const revealed = isCurrent(plain, obj); // values read before a change are not shown as if they were the new ones
   const shownObj = item.kind !== 'secrets' ? obj : obj && (revealed ? plainSecret(plain) : maskSecret(obj));
   const toggleValues = async () => setPlain(revealed ? null : await readSecret(context, obj));

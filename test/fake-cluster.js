@@ -79,6 +79,8 @@ export async function startFakeCluster(kubeconfigPath) {
     }
     return found ? send(200, { apiVersion, kind: def.kind, ...found }) : missing();
   });
+  let connections = 0;
+  server.on('connection', () => connections++);
   // Shells: accept any exec and print a prompt on the stdout channel.
   new WebSocketServer({ server }).on('connection', (ws) => ws.send(Buffer.from('\u0001$ ')));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -89,5 +91,5 @@ export async function startFakeCluster(kubeconfigPath) {
     users: [{ name: 'dev', user: { token: 'x' } }],
     contexts: ['staging', 'production'].map((name) => ({ name, context: { cluster: name, user: 'dev' } })),
   }));
-  return { requests, objects, close: () => { server.closeAllConnections(); server.close(); } };
+  return { requests, objects, connections: () => connections, close: () => { server.closeAllConnections(); server.close(); } };
 }

@@ -418,6 +418,13 @@ kbd {
 .table tbody tr.selected { background: var(--row-selected); box-shadow: inset 2px 0 0 var(--accent); }
 .table .name { color: var(--text-strong); font-weight: 500; }
 .table .message { white-space: normal; }
+/* Long tables draw only the rows on screen, which needs every row to be one line high. */
+.windowed .message { white-space: nowrap; }
+.windowed .sizer td { height: 0; padding-top: 0; padding-bottom: 0; border: 0; }
+/* The extra space covers text that has fewer letters but is wider. */
+.windowed .sizer div { height: 0; padding-right: 1.5em; overflow: hidden; visibility: hidden; }
+.windowed .spacer td { padding: 0; border: 0; }
+.windowed tr.spacer, .windowed tr.spacer:hover { background: none; cursor: default; }
 .actions-col { text-align: right; width: 1%; padding-right: 16px !important; }
 .row-actions { display: inline-flex; gap: 2px; opacity: 0; transition: opacity .1s; }
 .table tbody tr:hover .row-actions, .table tbody tr.selected .row-actions { opacity: 1; }

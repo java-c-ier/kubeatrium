@@ -20,7 +20,7 @@ const POD_GROUPS = [
 ];
 
 export default function Overview({ context, namespace, actions, onKind }) {
-  const { data, error } = usePoll(() => api('/overview', { query: { context, namespace } }), [context, namespace], { interval: POLL_MS });
+  const { data, error } = usePoll(() => api('/overview', { query: { context, namespace } }), [context, namespace], { interval: POLL_MS, remember: `overview ${context} ${namespace}` });
 
   return (
     <div className="overview-page">

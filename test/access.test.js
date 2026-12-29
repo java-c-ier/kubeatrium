@@ -136,6 +136,13 @@ test('lists leave out what tables do not show, details keep it', async () => {
   assert.ok((await get('pods/team-a/web-1')).spec.containers[0].image);
 });
 
+test('connections to the cluster are reused', async () => {
+  await call(admin, 'GET', '/resources/pods?context=staging');
+  const before = cluster.connections();
+  for (let i = 0; i < 10; i++) assert.equal((await call(admin, 'GET', '/resources/pods?context=staging')).status, 200);
+  assert.ok(cluster.connections() - before <= 1, `${cluster.connections() - before} new connections for 10 requests`);
+});
+
 test('overview totals usage and stays small on a busy cluster', async () => {
   const { summarize } = await import('../server/overview.js');
   const pods = Array.from({ length: 500 }, (_, i) => ({

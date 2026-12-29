@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, FileText, Inbox, RotateCw, Scale, Search, SquareTer
 import { api } from '../api.js';
 import { KINDS, RESTARTABLE, SCALABLE } from '../../shared/kinds.js';
 import { COLUMNS, DEFAULT_SORT } from '../columns.jsx';
-import { usePoll } from '../hooks.js';
+import { usePoll, useRowWindow } from '../hooks.js';
 import { countOf, kubectl, nsFlag } from '../util.js';
 import { aggregate, useMetrics, workloadOf } from '../usage.jsx';
 import { useAccess } from '../access.js';
@@ -20,7 +20,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
   const searchRef = useRef(null);
   const ns = def.namespaced ? namespace : '';
 
-  const { data, error, loading, refresh } = usePoll(() => api(`/resources/${kind}`, { query: { context, namespace: ns } }), [context, kind, ns]);
+  const { data, error, loading, refresh } = usePoll(() => api(`/resources/${kind}`, { query: { context, namespace: ns } }), [context, kind, ns], { remember: `list ${context} ${kind} ${ns}` });
   useEffect(() => {
     if (refreshSignal) refresh();
   }, [refreshSignal, refresh]);
@@ -29,7 +29,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
   const metrics = useMetrics();
   const { allowList } = useAccess();
   const isWorkload = WORKLOAD_KINDS.has(kind) && allowList('pods', ns);
-  const pods = usePoll(() => api('/resources/pods', { query: { context, namespace: ns } }), [context, ns], { enabled: isWorkload });
+  const pods = usePoll(() => api('/resources/pods', { query: { context, namespace: ns } }), [context, ns], { enabled: isWorkload, remember: `list ${context} pods ${ns}` });
   const ctx = useMemo(() => {
     if (!isWorkload || !pods.data) return { metrics };
     const groups = aggregate(pods.data, metrics, (p) => {
@@ -64,6 +64,10 @@ export default function ResourceList({ context, kind, namespace, selected, actio
     return [...filtered].sort((a, b) => compare(col.value(a, ctx), col.value(b, ctx)) * sort.dir);
   }, [data, search, sort, columns, ctx]);
 
+  const view = useRowWindow(rows.length);
+  // Only some rows are drawn in a long table, so one hidden row with the widest cells keeps the columns from moving while scrolling.
+  const widest = useMemo(() => (view.active ? columns.map((c) => c.usage ? data[0] : data.reduce((a, b) => (String(c.value(b, ctx)).length > String(c.value(a, ctx)).length ? b : a))) : null), [view.active, data, columns, ctx]);
+
   const toggleSort = (label) => setSort((s) => ({ col: label, dir: s.col === label ? -s.dir : 1 }));
   const hasActions = kind === 'pods' || SCALABLE.has(kind) || RESTARTABLE.has(kind);
   const colCount = columns.length + (hasActions ? 1 : 0);
@@ -83,7 +87,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
       {metrics && !metrics.available && metrics.error && (kind === 'pods' || kind === 'nodes' || isWorkload) && <ErrorBox error={{ message: `Usage unavailable: ${metrics.error}` }} />}
       <ErrorBox error={error} />
       <div className="table-wrap">
-        <table className="table">
+        <table className={`table ${view.active ? 'windowed' : ''}`} aria-rowcount={rows.length + 1}>
           <thead>
             <tr>
               {columns.map((c) => (
@@ -95,17 +99,24 @@ export default function ResourceList({ context, kind, namespace, selected, actio
               {hasActions && <th className="actions-col" />}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={view.body}>
+            {widest && (
+              <tr className="sizer" aria-hidden="true" inert>
+                {columns.map((c, i) => <td key={c.label} className={c.mono ? 'mono' : c.num ? 'num' : ''}><div>{c.render ? c.render(widest[i], ctx) : c.value(widest[i], ctx)}</div></td>)}
+                {hasActions && <td className="actions-col"><div><RowActions kind={kind} obj={data[0]} actions={actions} /></div></td>}
+              </tr>
+            )}
+            {view.above > 0 && <tr className="spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: view.above }} /></tr>}
             {loading &&
               Array.from({ length: SKELETON_ROWS }, (_, i) => (
                 <tr key={i} className="skeleton-row">
                   {Array.from({ length: colCount }, (_, j) => <td key={j} />)}
                 </tr>
               ))}
-            {rows.map((o) => {
+            {rows.slice(view.start, view.end).map((o, i) => {
               const isSel = selected?.kind === kind && selected?.name === o.metadata.name && selected?.namespace === o.metadata.namespace;
               return (
-                <tr key={o.metadata.uid || `${o.metadata.namespace}/${o.metadata.name}`} className={isSel ? 'selected' : ''} onClick={() => actions.select(kind, o.metadata.namespace, o.metadata.name)}>
+                <tr key={o.metadata.uid || `${o.metadata.namespace}/${o.metadata.name}`} data-row aria-rowindex={view.start + i + 2} className={isSel ? 'selected' : ''} onClick={() => actions.select(kind, o.metadata.namespace, o.metadata.name)}>
                   {columns.map((c) => (
                     <td key={c.label} className={c.mono ? 'mono' : c.num ? 'num' : ''}>{c.render ? c.render(o, ctx) : c.value(o, ctx)}</td>
                   ))}
@@ -117,6 +128,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
                 </tr>
               );
             })}
+            {view.below > 0 && <tr className="spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: view.below }} /></tr>}
           </tbody>
         </table>
         {!loading && data && rows.length === 0 && (
