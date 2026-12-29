@@ -137,8 +137,9 @@ Layout:
 
 ## Roadmap
 
-- Desktop app (Electron) for macOS, Linux and Windows
-- Homebrew tap (`brew install <tap>/kubeglass`)
+- Secret values for administrators only
+- Limits on what Edit can change in pods, so it cannot reach beyond its namespace
+- Access rules tied to a cluster's address, not only its name
 - Custom resources (CRDs)
 
 ## License
