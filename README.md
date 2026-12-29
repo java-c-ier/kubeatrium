@@ -142,8 +142,6 @@ Layout:
 - Access rules tied to a cluster's address, not only its name
 - Custom resources (CRDs)
 
-## License
-
-Apache-2.0. Copyright 2026 Seeta Ramayya Vadali. Modifications copyright 2026 Jimut Kumar Sahoo.
+## Maintainer
 
 Maintained by [Jimut Kumar Sahoo](https://github.com/java-c-ier).
