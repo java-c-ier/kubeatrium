@@ -22,6 +22,9 @@ const start = (dir, code) => JSON.parse(execFileSync(process.execPath, ['--input
   process.stdout.write(JSON.stringify(await (async () => { ${code} })() ?? null));
 `], { env: { ...process.env, KUBEATRIUM_HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }));
 
+const DAY = 24 * 60 * 60 * 1000;
+const YESTERDAY = new Date(Date.now() - DAY).toISOString().slice(0, 10);
+
 const OLD = {
   secret: 'old-secret',
   timezone: 'Asia/Kolkata',
@@ -33,7 +36,7 @@ const OLD = {
   removedClusters: ['old', 'uat'],
   endedSessions: { live: Date.now() + 60000, over: 1 },
 };
-const LOG = ['{"at":"2026-12-29T10:00:00.000Z","user":"root","action":"delete","context":"uat","kind":"pods","namespace":"a","name":"web"}', '{"cut sho', '{"at":"2026-12-29T11:00:00.000Z","user":"dev","action":"shell","context":"uat","kind":"pods","namespace":"a","name":"web","container":"app"}', ''].join('\n');
+const LOG = [`{"at":"${YESTERDAY}T10:00:00.000Z","user":"root","action":"delete","context":"uat","kind":"pods","namespace":"a","name":"web"}`, '{"cut sho', `{"at":"${YESTERDAY}T11:00:00.000Z","user":"dev","action":"shell","context":"uat","kind":"pods","namespace":"a","name":"web","container":"app"}`, ''].join('\n');
 
 test('data from before the database is moved in once', () => {
   const dir = home('move', { 'auth.json': JSON.stringify(OLD), 'audit.log': LOG });
@@ -45,7 +48,7 @@ test('data from before the database is moved in once', () => {
     { id: '2', username: 'dev', name: '', password: 'salt:hash2', admin: false, active: false, version: 1, grants: OLD.users[1].grants },
   ]);
   assert.deepEqual([state.clusterNames, state.hiddenClusters.toSorted(), Object.keys(state.endedSessions)], [{ uat: 'UAT' }, ['old', 'uat'], ['live']]);
-  assert.deepEqual(audit.entries.map((e) => [e.at, e.action, e.container]), [['2026-12-29T11:00:00.000Z', 'shell', 'app'], ['2026-12-29T10:00:00.000Z', 'delete', undefined]]);
+  assert.deepEqual(audit.entries.map((e) => [e.at, e.action, e.container]), [[`${YESTERDAY}T11:00:00.000Z`, 'shell', 'app'], [`${YESTERDAY}T10:00:00.000Z`, 'delete', undefined]]);
   assert.equal(readFileSync(path.join(dir, 'auth.json.bak'), 'utf8'), JSON.stringify(OLD));
   assert.equal(readFileSync(path.join(dir, 'audit.log.bak'), 'utf8'), LOG);
   assert.deepEqual([existsSync(path.join(dir, 'auth.json')), existsSync(path.join(dir, 'audit.log'))], [false, false]);
@@ -128,15 +131,35 @@ test('changes are stored whole or not at all', () => {
 test('the audit log is searched by words, action and time', () => {
   const dir = home('search');
   const found = start(dir, `
-    const at = (h) => new Date(Date.UTC(2026, 11, 29, h)).toISOString();
+    const ms = (h) => Date.parse('${YESTERDAY}') + h * 3600000;
+    const at = (h) => new Date(ms(h)).toISOString();
     db.addAudit({ at: at(1), user: 'root', action: 'edit', context: 'uat', kind: 'configmaps', namespace: 'a', name: 'settings', changed: ['data.LEVEL'] });
     db.addAudit({ at: at(2), user: 'dev', action: 'delete', context: 'prod', kind: 'pods', namespace: 'b', name: '100%_web' });
     db.addAudit({ at: at(3), user: 'root', action: 'access', target: 'dev', clusters: [{ context: 'uat', change: 'added' }] });
     const names = (f) => { const r = db.findAudit({ limit: 10, ...f }); return [r.matching, ...r.entries.map((e) => e.action)]; };
-    const ms = (h) => Date.UTC(2026, 11, 29, h);
     return { all: names({}), one: names({ limit: 1 }), last: names({ limit: 2, page: 2 }), beyond: [db.findAudit({ limit: 2, page: 9 }).page, ...names({ limit: 2, page: 9 })], kind: names({ terms: [['configmap/settings']] }), both: names({ terms: [['root'], ['uat']] }), either: names({ terms: [['nothing', 'prod']] }),
       literal: names({ terms: [['%_']] }), action: names({ action: 'delete' }), from: names({ from: ms(2) }), to: names({ to: ms(2) }) };`);
   assert.deepEqual(found, { all: [3, 'access', 'delete', 'edit'], one: [3, 'access'], last: [3, 'edit'], beyond: [2, 3, 'edit'], kind: [1, 'edit'], both: [2, 'access', 'edit'], either: [1, 'delete'], literal: [1, 'delete'], action: [1, 'delete'], from: [2, 'access', 'delete'], to: [1, 'edit'] });
+});
+
+test('audit entries older than 90 days are deleted for good', () => {
+  const dir = home('retention');
+  const read = 'return db.findAudit({ limit: 10 }).entries.map((e) => e.user)';
+  const users = start(dir, `
+    const entry = (user, days) => db.addAudit({ at: new Date(Date.now() - days * ${DAY}).toISOString(), user, action: 'login' });
+    entry('recent', 89);
+    entry('expired', 91);
+    ${read}`);
+  assert.deepEqual(users, ['recent']);
+
+  // One that ages while KubeAtrium is stopped goes at the next start.
+  const file = new DatabaseSync(path.join(dir, 'kubeatrium.db'));
+  file.prepare('UPDATE audit SET at = ?').run(Date.now() - 91 * DAY);
+  file.close();
+  start(dir, '');
+  const after = new DatabaseSync(path.join(dir, 'kubeatrium.db'), { readOnly: true });
+  assert.equal(after.prepare('SELECT count(*) AS n FROM audit').get().n, 0);
+  after.close();
 });
 
 test('data kept under the old name kubeglass is still used', () => {

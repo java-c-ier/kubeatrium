@@ -3,6 +3,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { AUDIT_KEEP_DAYS } from '../shared/audit.js';
 import { KINDS } from '../shared/kinds.js';
 
 // KubeAtrium was called kubeglass before. Data kept under that name is used where it is.
@@ -43,6 +44,7 @@ function transaction(run) {
 }
 
 prepareSchema();
+dropOldAudit();
 // SQLite keeps recent changes in a side file until the database is closed. Closing it means one file holds everything.
 process.on('exit', () => db.close());
 
@@ -182,16 +184,23 @@ export function loadState() {
   };
 }
 
+// Run at startup and with every use of the log, so no timer is needed and nobody is shown an entry past its time.
+function dropOldAudit() {
+  db.prepare('DELETE FROM audit WHERE at < ?').run(Date.now() - AUDIT_KEEP_DAYS * 24 * 60 * 60 * 1000);
+}
+
 export function addAudit({ at, ...entry }) {
   const contexts = [entry.context, ...(entry.clusters || entry.rules || []).map((c) => c.context)];
   const words = [entry.user, entry.kind && `${KINDS[entry.kind]?.kind}/${entry.name}`, entry.target && `user/${entry.target}`, entry.namespace, entry.container, entry.address, entry.error, ...(entry.changed || []), ...contexts];
   const time = Date.parse(at);
   if (Number.isNaN(time)) throw new Error('An audit entry needs a time');
   db.prepare('INSERT INTO audit (at, action, search, entry) VALUES (?, ?, ?, ?)').run(time, entry.action, words.filter(Boolean).join(' ').toLowerCase(), JSON.stringify(entry));
+  dropOldAudit();
 }
 
 // One page of entries, newest first. Each of `terms` must match; a term is a list of alternatives. `from` and `to` are times in milliseconds.
 export function findAudit({ action, terms = [], from, to, page = 1, limit }) {
+  dropOldAudit();
   const where = [];
   const values = [];
   const add = (sql, ...args) => {
