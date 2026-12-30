@@ -42,7 +42,9 @@ yarn dev                  # development mode with hot reload
 
 ## Several kubeconfig files
 
-kubeglass reads `$KUBECONFIG` (or `~/.kube/config`) and every other config file directly inside `~/.kube`. After adding or changing one, use **Reload kubeconfig** on the Clusters page.
+kubeglass reads `$KUBECONFIG` (or `~/.kube/config`) and every other config file directly inside `~/.kube`. New and changed files are picked up when you sign in or reload the page; **Reload kubeconfig** on the Clusters page does it at once.
+
+Administrators can also **upload** config files in the **Admin panel**, under **Clusters**, which lists the uploaded files and the clusters in each. An uploaded file is stored in kubeglass's own database with its credentials, never shown again, and used just like the others; its clusters are called `name [uploaded/file]`. Removing it also removes its clusters' access rules. Because an uploaded file is used with the rights of the machine running kubeglass, it may not point to other files (`kubectl config view --flatten --raw` puts everything inside) or run commands, except `aws eks get-token` and `gke-gcloud-auth-plugin`, which must be installed on that machine. Files that need more can go in `~/.kube` there.
 
 In the **Admin panel**, under **Clusters**, administrators can rename or hide clusters. A new name only changes what kubeglass shows; access rules, kubectl commands and the kubeconfig file keep the original. Hiding a cluster hides it from everyone and blocks access through kubeglass, but changes neither the cluster nor the kubeconfig file. Show it again from the same place.
 
@@ -145,6 +147,7 @@ Layout:
 | `server/overview.js` | the Overview page's numbers, from full lists |
 | `server/audit.js` | audit log |
 | `server/db.js` | SQLite storage for users, rules, settings and the audit log |
+| `server/upload.js` | checks on uploaded kubeconfig files |
 | `server/kube.js` | kubeconfig contexts and generic resource CRUD |
 | `server/streams.js` | logs, exec and port-forward |
 | `server/metrics.js` | metrics sampler and usage history |

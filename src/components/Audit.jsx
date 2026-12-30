@@ -44,6 +44,7 @@ const LABELS = {
   'user-delete': 'Delete user',
   access: 'Change access',
   cluster: 'Change cluster',
+  config: 'Config file',
   setup: 'First setup',
 };
 

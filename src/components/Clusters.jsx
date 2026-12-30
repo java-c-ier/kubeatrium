@@ -3,14 +3,15 @@ import { Pencil } from 'lucide-react';
 import { api } from '../api.js';
 import { usePoll } from '../hooks.js';
 import { toast } from '../toast.jsx';
-import { colorFor, contextInitials, isRenamed, shortContext } from '../util.js';
+import { colorFor, contextInitials, isRenamed, namesBesideFile, shortContext } from '../util.js';
 import { useSubmit } from './Auth.jsx';
+import ConfigFiles from './ConfigFiles.jsx';
 import { Modal } from './Dialogs.jsx';
 import ErrorBox from './ErrorBox.jsx';
 import Field from './Field.jsx';
 
-// Admin panel tab: every cluster found in the kubeconfig files, and whether kubeglass offers it.
-export default function Clusters({ onHide, onRenamed }) {
+// Admin panel tab: every cluster found in the kubeconfig files, whether kubeglass offers it, and the uploaded files.
+export default function Clusters({ confirm, onHide, onRenamed, onConfigsChanged }) {
   const [renaming, setRenaming] = useState(null);
   const { data, error, refresh } = usePoll(() => api('/clusters'), [], { interval: 60000 });
   return (
@@ -21,19 +22,19 @@ export default function Clusters({ onHide, onRenamed }) {
         <table className="table">
           <thead><tr><th>Cluster</th><th>Server</th><th>File</th><th>In kubeglass</th><th className="actions-col" /></tr></thead>
           <tbody>
-            {(data || []).map((c) => (
+            {(data || []).map((c) => ({ ...c, ...namesBesideFile(c.name, c.file) })).map((c) => (
               <tr key={c.name} className={c.hidden ? 'inactive' : ''}>
-                <td title={c.name}>
+                <td title={c.original}>
                   <span className="user-cell">
                     <span className="avatar" style={{ background: colorFor(c.name) }}>{contextInitials(c.name)}</span>
                     <span className="user-text">
-                      <span className="user-name">{shortContext(c.name)}</span>
-                      {isRenamed(c.name) && <span className="muted small">{c.name}</span>}
+                      <span className="user-name">{c.title}</span>
+                      {c.original !== c.title && <span className="muted small">{c.original}</span>}
                     </span>
                   </span>
                 </td>
                 <td className="mono" title={c.server}>{c.server}</td>
-                <td>{c.file}</td>
+                <td>{c.file}{c.uploaded && <span className="muted"> (uploaded)</span>}</td>
                 <td>
                   <span className="user-status">
                     <button role="switch" aria-checked={!c.hidden} aria-label={`Show ${shortContext(c.name)}`} className="switch" onClick={async () => { await onHide(c.name, !c.hidden); refresh(); }} />
@@ -46,7 +47,8 @@ export default function Clusters({ onHide, onRenamed }) {
           </tbody>
         </table>
         {!data && !error && <div className="muted pad">Loading…</div>}
-        {data?.length === 0 && <div className="empty">No clusters found in $KUBECONFIG or ~/.kube</div>}
+        {data?.length === 0 && <div className="empty">No clusters found. Upload a config file below.</div>}
+        <ConfigFiles confirm={confirm} onChanged={() => { refresh(); onConfigsChanged(); }} />
       </div>
       {renaming && <Rename id={renaming} onClose={() => setRenaming(null)} onRenamed={onRenamed} />}
     </section>

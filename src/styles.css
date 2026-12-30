@@ -338,6 +338,27 @@ kbd {
 .cluster-card-body .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cluster-card-title { color: var(--text-strong); font-weight: 600; display: flex; gap: 8px; align-items: center; font-size: 13.5px; }
 
+.config-files { margin: 24px; padding: 18px 20px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); }
+.config-files.over { border-color: var(--accent); }
+.config-files header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.config-files header .btn { flex-shrink: 0; }
+.config-files h3 { margin: 0 0 2px; font-size: 14px; color: var(--text-strong); }
+.config-files p { margin: 0; }
+.config-files .config-none { margin-top: 14px; }
+.config-files .error-box { margin: 14px 0 0; }
+.config-files ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.config-files li { padding: 10px 0; border-top: 1px solid var(--border); }
+.config-files li:last-child { padding-bottom: 0; }
+.config-file, .config-cluster { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.config-file { min-height: 32px; }
+.config-file > svg { flex-shrink: 0; color: var(--muted); }
+.config-cluster { padding: 5px 0 5px 30px; }
+.config-cluster .avatar { width: 24px; height: 24px; border-radius: 6px; font-size: 10px; }
+.config-name { flex: 1; color: var(--text-strong); font-weight: 500; }
+.config-title { flex-shrink: 0; max-width: 50%; }
+.config-name, .config-title, .config-cluster .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-by { flex-shrink: 0; }
+
 .welcome .kubectl-hint, .welcome .error-box { margin-left: 0; margin-right: 0; }
 
 /* ---------- Page / list ---------- */

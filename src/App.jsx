@@ -367,7 +367,7 @@ export default function App({ user, theme, onSession }) {
         <main className="main">
           {page === 'audit' ? topbar(ScrollText, ['Audit log']) : topbar(ShieldCheck, ['Admin panel'])}
           <div className="content">
-            {ADMIN_TABS.includes(page) && <AdminPanel tab={page} onTab={setAdminPage} onHide={hideCluster} me={user} contexts={contexts || []} onSession={onSession} confirm={confirm} />}
+            {ADMIN_TABS.includes(page) && <AdminPanel tab={page} onTab={setAdminPage} onHide={hideCluster} onConfigsChanged={() => loadContexts()} me={user} contexts={contexts || []} onSession={onSession} confirm={confirm} />}
             {page === 'audit' && <Audit />}
           </div>
         </main>

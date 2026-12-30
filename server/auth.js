@@ -53,6 +53,15 @@ export function setClusterHidden(id, hidden) {
   saveClusters(state.clusterNames, hidden ? [...others, id] : others);
 }
 
+// For clusters that were removed. A later one with the same id may be a different cluster, which nobody was given access to.
+export function forgetClusters(ids) {
+  const gone = new Set(ids);
+  if (state.users.some((u) => u.grants.some((g) => gone.has(g.context)))) {
+    saveUsers(state.users.map((u) => ({ ...u, grants: u.grants.filter((g) => !gone.has(g.context)) })));
+  }
+  saveClusters(Object.fromEntries(Object.entries(state.clusterNames).filter(([id]) => !gone.has(id))), state.hiddenClusters.filter((id) => !gone.has(id)));
+}
+
 export const setupRequired = () => state.users.length === 0;
 const getUser = (id) => state.users.find((u) => u.id === id);
 const isActive = (user) => user.active;

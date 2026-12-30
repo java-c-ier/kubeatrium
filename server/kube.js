@@ -4,31 +4,71 @@ import { homedir } from 'node:os';
 import { HttpMethod, KubeConfig, KubernetesObjectApi, PatchStrategy, RequestContext } from '@kubernetes/client-node';
 import { Agent, fetch } from 'undici';
 import { LAST_APPLIED, changedFields, editable, isMap, patchBetween } from '../shared/edit.js';
+import { UPLOADED } from '../shared/contexts.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 
 const KUBE_DIR = path.join(homedir(), '.kube');
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
-let contexts = loadContexts(); // Map: context id -> { kc, name, file, current }
+let uploads = []; // files uploaded in kubeglass: { file, content, uploadedBy, at }
+let fingerprint = '';
+let contexts = loadContexts(); // Map: context id -> { kc, name, file, uploaded, current }
 const clients = new Map();
 let hidden = new Set(); // context ids an administrator hid from kubeglass
 
-// Contexts from the main kubeconfig ($KUBECONFIG or ~/.kube/config) and from every other config file in ~/.kube.
+// Contexts from the main kubeconfig ($KUBECONFIG or ~/.kube/config), from every other config file in ~/.kube and from uploaded files.
 // Files are never merged: two of them often use the same names for different clusters, and one would hide the other.
 // Main contexts keep their name as id. Others always get "name [file]", so an id, and any access rule that names it,
 // can never start meaning a different cluster because a file was added.
 function loadContexts() {
-  const main = (process.env.KUBECONFIG?.split(path.delimiter).filter(Boolean) || [path.join(KUBE_DIR, 'config')]).filter(existsSync);
+  const main = mainConfigs();
   const others = otherConfigs(main.map((f) => realpathSync(f)));
   const found = new Map();
+  fingerprint = fingerprintFiles();
   if (main.length || !others.length) {
     const kc = new KubeConfig();
     kc.loadFromDefault();
-    addContexts(found, kc, main.length ? path.basename(main[0]) : null, true);
+    addContexts(found, kc, { file: main.length ? path.basename(main[0]) : null, id: (name) => name, isMain: true });
   }
-  for (const { kc, file } of others) addContexts(found, kc, file, false);
+  for (const { kc, file } of others) addContexts(found, kc, { file, id: (name) => `${name} [${file}]` });
+  for (const { file, content } of uploads) {
+    const kc = new KubeConfig();
+    kc.loadFromString(content);
+    addContexts(found, kc, { file, uploaded: true, id: (name) => uploadedId(name, file) });
+  }
   return found;
 }
+
+export function uploadedId(name, file) {
+  return `${name} [${UPLOADED}${file}]`;
+}
+
+function mainConfigs() {
+  return (process.env.KUBECONFIG?.split(path.delimiter).filter(Boolean) || [path.join(KUBE_DIR, 'config')]).filter(existsSync);
+}
+
+// Changes when a config file is added, edited or removed.
+function fingerprintFiles() {
+  const files = [...mainConfigs(), ...(existsSync(KUBE_DIR) ? readdirSync(KUBE_DIR).map((f) => path.join(KUBE_DIR, f)) : [])];
+  return files.map((f) => {
+    const info = statSync(f, { throwIfNoEntry: false });
+    return info?.isFile() ? `${f} ${info.mtimeMs} ${info.size}` : '';
+  }).join('\n');
+}
+
+export function reloadIfChanged() {
+  if (fingerprintFiles() !== fingerprint) reloadKubeconfig();
+}
+
+export function setUploads(list) {
+  uploads = list;
+  reloadKubeconfig();
+}
+
+// Without their contents, which hold credentials.
+export const listUploads = () => uploads.map(({ file, uploadedBy, at }) => ({
+  file, uploadedBy, at, clusters: allContexts().filter((c) => c.uploaded && c.file === file).map(({ name, server }) => ({ name, server })),
+}));
 
 function otherConfigs(skip) {
   if (!existsSync(KUBE_DIR)) return [];
@@ -47,10 +87,10 @@ function otherConfigs(skip) {
   });
 }
 
-function addContexts(found, kc, file, isMain) {
+function addContexts(found, kc, { file, id, uploaded = false, isMain = false }) {
   for (const { name, cluster } of kc.getContexts()) {
     if (!kc.getCluster(cluster)?.server) continue; // leftovers without a cluster to connect to
-    found.set(isMain ? name : `${name} [${file}]`, { kc, name, file, current: isMain && name === kc.getCurrentContext() });
+    found.set(id(name), { kc, name, file, uploaded, current: isMain && name === kc.getCurrentContext() });
   }
 }
 
@@ -69,9 +109,9 @@ export const hasContext = (id) => contexts.has(id) && !hidden.has(id);
 export const listContexts = () => allContexts().filter((c) => !c.hidden);
 
 export function allContexts() {
-  return [...contexts].map(([id, { kc, name, file, current }]) => {
+  return [...contexts].map(([id, { kc, name, file, uploaded, current }]) => {
     const c = kc.getContextObject(name);
-    return { name: id, cluster: c.cluster, user: c.user, namespace: c.namespace || null, server: kc.getCluster(c.cluster).server, file, current, hidden: hidden.has(id) };
+    return { name: id, cluster: c.cluster, user: c.user, namespace: c.namespace || null, server: kc.getCluster(c.cluster).server, file, uploaded, current, hidden: hidden.has(id) };
   });
 }
 

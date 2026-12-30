@@ -10,6 +10,12 @@ const IDLE_STOP_MS = 5 * 60 * 1000;
 // It keeps the latest `kubectl top` snapshot plus a short history for sparklines.
 const samplers = new Map();
 
+// For a cluster that was removed or got new credentials.
+export function forgetMetrics(context) {
+  clearInterval(samplers.get(context)?.timer);
+  samplers.delete(context);
+}
+
 export async function currentMetrics(context, namespace) {
   const s = await samplerFor(context);
   if (s.podsForbidden && namespace) return namespaceSnapshot(context, namespace, s);

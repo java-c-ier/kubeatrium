@@ -1,3 +1,4 @@
+import { UPLOADED } from '../shared/contexts.js';
 export { podStatus, statusTone } from '../shared/status.js';
 
 const MINUTE = 60;
@@ -26,9 +27,16 @@ export const isRenamed = (id) => Object.hasOwn(clusterNames, id);
 
 // What to call a context on screen. Never use it to identify one.
 export function shortContext(name) {
-  if (isRenamed(name)) return clusterNames[name];
-  const arn = name.match(/^arn:aws:eks:[^:]+:\d+:cluster\/(.+)$/);
-  return arn ? arn[1] : name;
+  return isRenamed(name) ? clusterNames[name] : withoutArn(name);
+}
+const withoutArn = (name) => name.match(/^arn:aws:eks:[^:]+:\d+:cluster\/(.+)$/)?.[1] ?? name;
+
+// For places that show the file next to the cluster: the names without the file in them. Elsewhere it has to stay, because
+// clusters in different files often have the same name.
+export function namesBesideFile(id, file) {
+  const parts = splitContext(id);
+  const original = parts.file === file ? parts.name : id;
+  return { title: isRenamed(id) ? clusterNames[id] : withoutArn(original), original };
 }
 
 export function initials(name) {
@@ -48,10 +56,12 @@ export function colorFor(name) {
   return PALETTE[h % PALETTE.length];
 }
 
-// Contexts from other files in ~/.kube are called "name [file]" (see server/kube.js).
+// Contexts from other files in ~/.kube are called "name [file]", from uploaded ones "name [uploaded/file]" (see server/kube.js).
 function splitContext(id) {
   const m = id.match(/^(.*) \[(.+)\]$/);
-  return m ? { name: m[1], file: m[2] } : { name: id };
+  if (!m) return { name: id };
+  const uploaded = m[2].startsWith(UPLOADED);
+  return { name: m[1], uploaded, file: uploaded ? m[2].slice(UPLOADED.length) : m[2] };
 }
 
 // Clusters often share a context name, so those from another file go by the file's name.
@@ -59,8 +69,8 @@ export const contextInitials = (id) => initials((!isRenamed(id) && splitContext(
 
 // Builds a copy-pasteable kubectl command for the given context.
 export function kubectl(context, ...args) {
-  const { name, file } = splitContext(context);
-  return ['kubectl', ...args.filter(Boolean), ...(file ? ['--kubeconfig', `~/.kube/${quote(file)}`] : []), '--context', quote(name)].join(' ');
+  const { name, file, uploaded } = splitContext(context); // an uploaded file is wherever its owner keeps it
+  return ['kubectl', ...args.filter(Boolean), ...(file ? ['--kubeconfig', uploaded ? quote(file) : `~/.kube/${quote(file)}`] : []), '--context', quote(name)].join(' ');
 }
 
 export function nsFlag(namespace) {

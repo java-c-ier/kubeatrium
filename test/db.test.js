@@ -81,11 +81,22 @@ test('traces left by the first database version are erased once', () => {
   const dir = home('upgrade', { 'auth.json': JSON.stringify(OLD) });
   start(dir, '');
   const old = new DatabaseSync(path.join(dir, 'kubeglass.db'));
-  old.exec("PRAGMA secure_delete = OFF; DELETE FROM users WHERE id = '2'; PRAGMA user_version = 1;");
+  old.exec("PRAGMA secure_delete = OFF; DROP TABLE configs; DELETE FROM users WHERE id = '2'; PRAGMA user_version = 1;");
   old.close();
   assert.ok(traces(dir, 'salt:hash2') > 0, 'the test needs traces to erase');
   assert.deepEqual(start(dir, 'return db.loadState().users.map((u) => u.username)'), ['root']);
   assert.equal(traces(dir, 'salt:hash2'), 0);
+});
+
+test('a database from before uploads gains them and keeps its data', () => {
+  const dir = home('uploads', { 'auth.json': JSON.stringify(OLD), 'audit.log': LOG });
+  start(dir, '');
+  const old = new DatabaseSync(path.join(dir, 'kubeglass.db'));
+  old.exec('DROP TABLE configs; PRAGMA user_version = 2;');
+  old.close();
+  const read = 'return [db.loadState().users.length, db.findAudit({ limit: 10 }).matching, db.loadConfigs().map((c) => c.file)]';
+  assert.deepEqual(start(dir, `db.saveConfig({ file: 'uat', content: '{}', uploadedBy: 'root' }); ${read}`), [2, 2, ['uat']]);
+  assert.deepEqual(start(dir, read), [2, 2, ['uat']]);
 });
 
 test('a failed move changes nothing and stops startup', () => {

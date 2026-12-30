@@ -10,7 +10,8 @@ const FILE = path.join(DIR, 'kubeglass.db');
 // Where kubeglass kept its data before it had a database.
 const OLD_USERS = path.join(DIR, 'auth.json');
 const OLD_AUDIT = path.join(DIR, 'audit.log');
-const SCHEMA_VERSION = 2; // 1 had the same tables, but could hold traces of deleted data
+const SCHEMA_VERSION = 3; // 1 could hold traces of deleted data, 2 had no uploaded configs
+const CONFIGS_TABLE = 'CREATE TABLE configs (file TEXT PRIMARY KEY, content TEXT NOT NULL, uploaded_by TEXT NOT NULL, at INTEGER NOT NULL) STRICT;';
 
 const db = open();
 
@@ -49,11 +50,14 @@ function prepareSchema() {
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
   if (version > SCHEMA_VERSION) throw new Error(`${FILE} was written by a newer kubeglass. Update kubeglass to use it.`);
   if (version === 1) {
-    db.exec(`VACUUM; PRAGMA user_version = ${SCHEMA_VERSION}`); // rewrites the file without the space deleted rows left behind
+    db.exec('VACUUM'); // rewrites the file without the space deleted rows left behind
     eraseLeftovers();
   }
   const moved = transaction(() => {
-    if (version > 0) return [];
+    if (version > 0) {
+      if (version < 3) db.exec(`${CONFIGS_TABLE} PRAGMA user_version = ${SCHEMA_VERSION};`);
+      return [];
+    }
     db.exec(`
       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
       CREATE TABLE users (
@@ -69,6 +73,7 @@ function prepareSchema() {
       CREATE TABLE audit (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, action TEXT NOT NULL, search TEXT NOT NULL, entry TEXT NOT NULL) STRICT;
       CREATE INDEX audit_at ON audit (at);
       CREATE INDEX audit_action ON audit (action, at);
+      ${CONFIGS_TABLE}
       PRAGMA user_version = ${SCHEMA_VERSION};
     `);
     const files = [importUsers(), importAudit()].filter(Boolean);
@@ -138,7 +143,18 @@ export const saveEndedSession = (id, expires) => transaction(() => {
   writeEndedSession(id, expires);
 });
 
-// Everything but the audit log. Read once at startup and kept in memory, since every request needs it.
+// Uploaded kubeconfig files. They hold credentials, so nothing of a replaced or deleted one may stay in the database files.
+export const loadConfigs = () => db.prepare('SELECT * FROM configs ORDER BY file').all().map((c) => ({ file: c.file, content: c.content, uploadedBy: c.uploaded_by, at: c.at }));
+export function saveConfig({ file, content, uploadedBy }) {
+  db.prepare('INSERT OR REPLACE INTO configs VALUES (?, ?, ?, ?)').run(file, content, uploadedBy, Date.now());
+  eraseLeftovers();
+}
+export function deleteConfig(file) {
+  db.prepare('DELETE FROM configs WHERE file = ?').run(file);
+  eraseLeftovers();
+}
+
+// Everything but the audit log and uploaded configs. Read once at startup and kept in memory, since every request needs it.
 export function loadState() {
   const rules = Map.groupBy(db.prepare('SELECT * FROM rules ORDER BY position').all(), (r) => r.user_id);
   const users = db.prepare('SELECT * FROM users ORDER BY position').all().map(({ position, ...u }) => ({

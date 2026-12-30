@@ -5,18 +5,20 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import {
-  listContexts, allContexts, hasContext, setHiddenContexts, reloadKubeconfig, listResources, countResources, readResource, deleteResource,
+  listContexts, allContexts, hasContext, setHiddenContexts, reloadKubeconfig, reloadIfChanged, setUploads, listUploads, uploadedId, listResources, countResources, readResource, deleteResource,
   editResource, planEdit, readForEdit, workloadsUsing, scaleResource, restartResource, describeError, httpError, kindDef, withoutValues,
 } from './kube.js';
 import {
   streamLogs, streamExec, listPortForwards, getPortForward, startPortForward, stopPortForward,
   stopAllPortForwards, listenWithFallback,
 } from './streams.js';
-import { currentMetrics, metricsHistory, metricsHistoryByPrefix } from './metrics.js';
+import { currentMetrics, forgetMetrics, metricsHistory, metricsHistoryByPrefix } from './metrics.js';
 import {
-  SESSION_SECONDS, getHiddenClusters, setClusterHidden, getClusterNames, setClusterName, setupRequired, activeUser, listUsers, publicUser, issueToken, sessionFromToken, sessionUser, endSession, login, callerAddress,
+  SESSION_SECONDS, getHiddenClusters, setClusterHidden, getClusterNames, setClusterName, forgetClusters, setupRequired, activeUser, listUsers, publicUser, issueToken, sessionFromToken, sessionUser, endSession, login, callerAddress,
   createUser, createFirstAdmin, updateUser, changePassword, deleteUser, requireName, requireNamespace,
 } from './auth.js';
+import { deleteConfig, loadConfigs, saveConfig } from './db.js';
+import { readUpload, uploadName } from './upload.js';
 import { summarize } from './overview.js';
 import { audited, readAudit, record } from './audit.js';
 import { SEARCHABLE_KINDS } from '../shared/kinds.js';
@@ -26,7 +28,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
 const COOKIE = 'kubeglass_session';
 const EDIT_LIMIT = '8mb'; // an object may be 1.5 MB, and an edit holds it twice
-const isEdit = (req) => req.method === 'PUT' && req.path.startsWith('/api/resources/');
+const CONFIG_LIMIT = '2mb'; // a kubeconfig may be 1 MB
+const isLarge = (req) => (req.method === 'PUT' && req.path.startsWith('/api/resources/')) || (req.method === 'POST' && req.path === '/api/configs');
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
@@ -37,6 +40,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  */
 export async function startServer({ port, dev = false, exactPort = false } = {}) {
   setHiddenContexts(getHiddenClusters());
+  setUploads(loadConfigs());
   const setupToken = randomBytes(24).toString('hex');
   const app = express();
   const server = http.createServer(app);
@@ -54,7 +58,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
     next();
   });
   const json = express.json();
-  app.use((req, res, next) => (isEdit(req) ? next() : json(req, res, next))); // edits are read below, once the user is known
+  app.use((req, res, next) => (isLarge(req) ? next() : json(req, res, next))); // large ones are read below, once the user is known
 
   // Browsers drop a secure cookie on a page without HTTPS, so this depends on how the page was opened.
   const cookieFor = ({ req }) => ({ httpOnly: true, sameSite: 'strict', path: '/', secure: !!req.headers.origin?.startsWith('https:') });
@@ -117,11 +121,57 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   }));
 
   const contextsFor = (user) => listContexts().filter((c) => canUseContext(user, c.name));
-  api.get('/contexts', (req, res) => res.json(contextsFor(req.user)));
+  api.get('/contexts', (req, res) => {
+    reloadIfChanged();
+    res.json(contextsFor(req.user));
+  });
   api.post('/contexts/reload', requireAdmin, (req, res) => {
     reloadKubeconfig();
     res.json(contextsFor(req.user));
   });
+
+  // Uploaded kubeconfig files. Their contents never leave the server. Removing one only concerns kubeglass's own copy.
+  api.get('/configs', requireAdmin, (_req, res) => res.json(listUploads()));
+  api.post('/configs', requireAdmin, express.json({ limit: CONFIG_LIMIT }), handle(async (req) => {
+    const file = uploadName(req.body?.file);
+    const entry = { user: req.user.username, action: 'config', changed: [`uploaded ${file}`] };
+    return audited(entry, async () => {
+      const { content, contexts } = readUpload(req.body.content);
+      const added = new Map(contexts.map((c) => [uploadedId(c.name, file), c.server]));
+      const before = allContexts().filter((c) => c.uploaded && c.file === file);
+      if (before.length && req.body.replace !== true) throw httpError(409, `${file} is already uploaded`);
+      // Access rules name clusters, so a name must not quietly start to mean another cluster.
+      const moved = before.find((c) => added.has(c.name) && added.get(c.name) !== c.server);
+      if (moved) throw httpError(409, `The ${file} you uploaded before is for a different cluster. Remove it first, or give this file another name.`);
+      const others = new Set(allContexts().filter((c) => !(c.uploaded && c.file === file)).map((c) => c.name));
+      if ([...added.keys()].some((id) => others.has(id))) throw httpError(409, 'A cluster in this file has the same name as another one');
+      if (before.length) entry.changed = [`replaced ${file}`];
+      const gone = before.map((c) => c.name).filter((id) => !added.has(id));
+      const known = new Set(before.map((c) => c.name));
+      entry.clusters = [...gone.map((context) => ({ context, change: 'removed' })), ...[...added.keys()].filter((id) => !known.has(id)).map((context) => ({ context, change: 'added' }))];
+      saveConfig({ file, content, uploadedBy: req.user.username });
+      configsChanged(gone, before);
+      return { file, clusters: added.size };
+    });
+  }));
+  api.delete('/configs/:file', requireAdmin, handle(async (req) => {
+    const { file } = req.params;
+    const before = allContexts().filter((c) => c.uploaded && c.file === file);
+    if (!before.length) throw httpError(404, 'File not found');
+    const ids = before.map((c) => c.name);
+    await audited({ user: req.user.username, action: 'config', changed: [`removed ${file}`], clusters: ids.map((context) => ({ context, change: 'removed' })) }, async () => {
+      deleteConfig(file);
+      configsChanged(ids, before);
+    });
+    return { ok: true };
+  }));
+  function configsChanged(gone, before) {
+    setUploads(loadConfigs());
+    if (gone.length) forgetClusters(gone);
+    setHiddenContexts(getHiddenClusters());
+    for (const c of before) forgetMetrics(c.name);
+    endRevokedAccess();
+  }
 
   // Renames a cluster in kubeglass (an empty name restores the original), hides it from everyone or shows it again. Never touches the cluster or the kubeconfig file.
   api.get('/clusters', requireAdmin, (_req, res) => res.json(allContexts()));
