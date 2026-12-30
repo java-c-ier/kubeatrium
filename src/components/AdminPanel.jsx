@@ -16,7 +16,6 @@ export default function AdminPanel({ tab, onTab, me, contexts, confirm, onSessio
   // Access stays mounted once opened, so looking at another tab does not lose unsaved rules.
   const [seen, setSeen] = useState(tab === 'access');
   if (tab === 'access' && !seen) setSeen(true);
-  const [accessUser, setAccessUser] = useState(null); // whose rules to open, when coming from the Users tab
   // One list for both Users and Access: fetched when either is first opened, then again after a change.
   const [users, setUsers] = useState(null);
   const [error, setError] = useState(null);
@@ -38,19 +37,15 @@ export default function AdminPanel({ tab, onTab, me, contexts, confirm, onSessio
     onSession();
     if (users) loadUsers();
   };
-  const open = (id, userId = null) => {
-    setAccessUser(userId);
-    onTab(id);
-  };
   return (
     <section className="page">
       <nav className="tabs admin-tabs">
         {TABS.map(({ id, label, Icon }) => (
-          <button key={id} className={`tab ${tab === id ? 'active' : ''}`} aria-current={tab === id ? 'page' : undefined} onClick={() => open(id)}><Icon size={14} /> {label}</button>
+          <button key={id} className={`tab ${tab === id ? 'active' : ''}`} aria-current={tab === id ? 'page' : undefined} onClick={() => onTab(id)}><Icon size={14} /> {label}</button>
         ))}
       </nav>
-      {tab === 'users' && <div className="admin-tab"><Users {...shared} onAccess={(userId) => open('access', userId)} /></div>}
-      {(tab === 'access' || seen) && <div className="admin-tab" hidden={tab !== 'access'}><Access {...shared} active={tab === 'access'} userId={accessUser} contexts={contexts} /></div>}
+      {tab === 'users' && <div className="admin-tab"><Users {...shared} /></div>}
+      {(tab === 'access' || seen) && <div className="admin-tab" hidden={tab !== 'access'}><Access {...shared} active={tab === 'access'} contexts={contexts} /></div>}
       {tab === 'clusters' && <div className="admin-tab"><Clusters confirm={confirm} onHide={onHide} onRenamed={onSession} onOrdered={onOrdered} onConfigsChanged={configsChanged} /></div>}
     </section>
   );

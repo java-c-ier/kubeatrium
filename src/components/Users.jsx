@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { KeyRound, Pencil, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { KeyRound, Pencil, Trash2, UserPlus } from 'lucide-react';
 import { api } from '../api.js';
 import { toast } from '../toast.jsx';
 import { colorFor, countOf, initials, shortContext } from '../util.js';
@@ -25,7 +25,7 @@ export function Avatar({ user }) {
   return <span className="avatar" style={{ background: colorFor(user.username) }}>{initials(displayName(user))}</span>;
 }
 
-export default function Users({ users, error, onChanged, me, confirm, onSession, onAccess }) {
+export default function Users({ users, error, onChanged, me, confirm, onSession }) {
   const [dialog, setDialog] = useState(null); // { type: 'add' | 'edit' | 'password', user }
 
   const done = (message) => {
@@ -82,7 +82,6 @@ export default function Users({ users, error, onChanged, me, confirm, onSession,
                     </span>
                   </td>
                   <td className="actions-col">
-                    {!u.admin && <button className="btn-ghost" title="Access rules" aria-label={`Access rules for ${u.username}`} onClick={() => onAccess(u.id)}><ShieldCheck size={15} /></button>}
                     <button className="btn-ghost" title="Edit details" aria-label={`Edit ${u.username}`} onClick={() => setDialog({ type: 'edit', user: u })}><Pencil size={15} /></button>
                     {!isMe && <button className="btn-ghost" title="Reset password" aria-label={`Reset password for ${u.username}`} onClick={() => setDialog({ type: 'password', user: u })}><KeyRound size={15} /></button>}
                     {!isMe && <button className="btn-ghost danger" title="Delete user" aria-label={`Delete ${u.username}`} onClick={() => remove(u)}><Trash2 size={15} /></button>}

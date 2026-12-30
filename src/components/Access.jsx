@@ -43,7 +43,7 @@ const newRule = (contexts, grants) => {
   return { ...rule, permissions: permissionsFor(rule, VIEWER) };
 };
 
-export default function Access({ users, error, onChanged, active, me, userId, contexts, confirm }) {
+export default function Access({ users, error, onChanged, active, me, contexts, confirm }) {
   const [draft, setDraft] = useState(null);
   const [saved, setSaved] = useState(null);
   const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(saved);
@@ -56,17 +56,12 @@ export default function Access({ users, error, onChanged, active, me, userId, co
     if (dirty && !(await confirm({ title: 'Discard changes?', message: `Your changes to ${draft.username} are not saved.`, actionLabel: 'Discard changes', danger: true }))) return;
     open(user);
   };
-  // Users may have changed on the Users tab, so pick up the current one each time this tab opens. Unsaved rules stay unless the admin agrees.
+  // Users may have changed on the Users tab, so pick up the current one each time this tab opens. Unsaved rules stay.
   const loaded = !!users;
   useEffect(() => {
-    if (!active || !loaded) return;
-    const wanted = users.find((u) => u.id === userId);
-    if (dirty) {
-      if (wanted && wanted.id !== draft.id) choose(wanted);
-    } else open(wanted || users.find((u) => u.id === draft?.id) || users.find((u) => !u.admin) || users[0]);
-    // Not on every change of `users`: saving refreshes the list, and must not jump back to `userId`.
+    if (active && loaded && !dirty) open(users.find((u) => u.id === draft?.id) || users.find((u) => !u.admin) || users[0]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, userId, loaded]);
+  }, [active, loaded]);
   const onSaved = (user) => {
     toast(`Saved access for ${user.username}`);
     open(user);
