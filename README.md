@@ -48,6 +48,8 @@ Administrators can also **upload** config files in the **Admin panel**, under **
 
 In the **Admin panel**, under **Clusters**, administrators can rename, hide or rearrange clusters. The order applies to everyone, wherever clusters are listed. A new name only changes what kubeglass shows; access rules, kubectl commands and the kubeconfig file keep the original. Hiding a cluster hides it from everyone and blocks access through kubeglass, but changes neither the cluster nor the kubeconfig file. Show it again from the same place.
 
+A file that `kubectl` would refuse, for example because of a YAML mistake or a wrong `apiVersion`, is skipped here too. Administrators are told which file and why, and all other clusters keep working. When `$KUBECONFIG` lists several files, one broken file means that none of them is used, as in `kubectl`.
+
 Files are kept apart, not merged, because clusters often share names such as `kubernetes-admin@kubernetes`. Clusters from the other files are shown as `name [file]`, access rules refer to them that way, and the kubectl commands shown include `--kubeconfig`. A cluster counts as production when its name or its file's name contains `prod`. Access rules for **All clusters** also cover clusters you add later.
 
 ## Resource usage
@@ -147,6 +149,7 @@ Layout:
 | `server/overview.js` | the Overview page's numbers, from full lists |
 | `server/audit.js` | audit log |
 | `server/db.js` | SQLite storage for users, rules, settings and the audit log |
+| `server/kubeconfig.js` | refuses the kubeconfig files that kubectl refuses |
 | `server/upload.js` | checks on uploaded kubeconfig files |
 | `server/kube.js` | kubeconfig contexts and generic resource CRUD |
 | `server/streams.js` | logs, exec and port-forward |

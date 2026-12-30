@@ -1,5 +1,5 @@
-import { loadYaml } from '@kubernetes/client-node';
 import { httpError } from './kube.js';
+import { parseKubeconfig } from './kubeconfig.js';
 
 // An uploaded kubeconfig comes from a browser, but would be used with this machine's rights. A full one can run any command here
 // and send any file of this machine to any server. So only what is known to be harmless is kept, and anything else is refused
@@ -22,9 +22,9 @@ const isSet = (value) => value !== undefined && value !== null && value !== '';
 export function readUpload(text) {
   let config;
   try {
-    config = loadYaml(String(text ?? ''));
-  } catch {
-    throw bad('This file is not valid YAML'); // no details: they could quote credentials
+    config = parseKubeconfig(String(text ?? ''));
+  } catch (err) {
+    throw bad(`This file can't be used. ${err.message}`);
   }
   const contexts = list(config?.contexts).filter((c) => c.name && c.context?.cluster);
   if (!contexts.length) throw bad('This is not a kubeconfig file, or it has no clusters in it');

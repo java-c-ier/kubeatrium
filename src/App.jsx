@@ -87,12 +87,18 @@ export default function App({ user, theme, onSession }) {
     try {
       setContexts(await api(reload ? '/contexts/reload' : '/contexts', { method: reload ? 'POST' : 'GET' }));
       setLoadError(null);
-      if (reload) toast('Kubeconfig reloaded');
+      const problems = user.admin ? await api('/configs/problems') : [];
+      for (const { path, problem } of problems) {
+        const text = `${path} was skipped, so its clusters are not shown. ${problem}`;
+        if (reload || !warned.current.has(text)) toast(text, 'error');
+        warned.current.add(text);
+      }
+      if (reload && !problems.length) toast('Kubeconfig reloaded');
     } catch (err) {
       if (reload) toast(err.message, 'error');
       else setLoadError(err);
     }
-  }, []);
+  }, [user.admin]);
   // Shows a new order at once. Without one, saving it failed and the real order is fetched.
   const orderContexts = (ids) => (ids ? setContexts((list) => list && ids.flatMap((id) => list.filter((c) => c.name === id))) : loadContexts());
   const rules = JSON.stringify([user.admin, user.grants]);

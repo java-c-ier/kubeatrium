@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import {
-  listContexts, allContexts, hasContext, setHiddenContexts, setContextOrder, reloadKubeconfig, reloadIfChanged, setUploads, listUploads, uploadedId, listResources, countResources, readResource, deleteResource,
+  listContexts, allContexts, hasContext, setHiddenContexts, setContextOrder, reloadKubeconfig, reloadIfChanged, listConfigProblems, setUploads, listUploads, uploadedId, listResources, countResources, readResource, deleteResource,
   editResource, planEdit, readForEdit, workloadsUsing, scaleResource, restartResource, describeError, httpError, kindDef, withoutValues,
 } from './kube.js';
 import {
@@ -122,13 +122,15 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
 
   const contextsFor = (user) => listContexts().filter((c) => canUseContext(user, c.name));
   api.get('/contexts', (req, res) => {
-    reloadIfChanged();
+    if (reloadIfChanged()) endRevokedAccess(); // clusters may be gone
     res.json(contextsFor(req.user));
   });
   api.post('/contexts/reload', requireAdmin, (req, res) => {
     reloadKubeconfig();
+    endRevokedAccess();
     res.json(contextsFor(req.user));
   });
+  api.get('/configs/problems', requireAdmin, (_req, res) => res.json(listConfigProblems()));
 
   // Uploaded kubeconfig files. Their contents never leave the server. Removing one only concerns kubeglass's own copy.
   api.get('/configs', requireAdmin, (_req, res) => res.json(listUploads()));

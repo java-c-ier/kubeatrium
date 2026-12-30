@@ -947,6 +947,7 @@ kbd {
 :is(.users, .clusters) .table th:hover { color: var(--muted); }
 :is(.users, .clusters) .table td { height: 54px; }
 .clusters tbody tr { cursor: grab; }
+.clusters .skipped tr { cursor: default; }
 .clusters .grip { display: inline-flex; margin-left: -8px; padding: 4px 0; color: var(--faint); border-radius: 4px; touch-action: none; }
 .clusters tbody:not(.sorting) tr:hover .grip, .clusters .dragged .grip, .clusters .grip:focus-visible { color: var(--text-strong); }
 .clusters .grip:focus-visible { outline: 2px solid var(--accent); }

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { GripVertical, Pencil } from 'lucide-react';
 import { api } from '../api.js';
+import { Status } from '../columns.jsx';
 import { usePoll } from '../hooks.js';
 import { useSortableRows } from '../sortable.js';
 import { toast } from '../toast.jsx';
@@ -15,6 +16,7 @@ import Field from './Field.jsx';
 export default function Clusters({ confirm, onHide, onRenamed, onOrdered, onConfigsChanged }) {
   const [renaming, setRenaming] = useState(null);
   const { data, error, refresh } = usePoll(() => api('/clusters'), [], { interval: 60000 });
+  const skipped = usePoll(() => api('/configs/problems'), [], { interval: 60000 });
   const [order, setOrder] = useState(null); // ids as just rearranged, until the server's list has caught up
   const saving = useRef(Promise.resolve()); // one at a time, so the last order is the one that stays
   const saves = useRef(0);
@@ -76,6 +78,17 @@ export default function Clusters({ confirm, onHide, onRenamed, onOrdered, onConf
               </tr>
             ))}
           </tbody>
+          {!!skipped.data?.length && (
+            <tbody className="skipped">
+              {skipped.data.map((f) => (
+                <tr key={f.path} title={f.problem}>
+                  <td colSpan={2} className="muted">Clusters in this file are not shown until it is fixed</td>
+                  <td>{f.file}</td>
+                  <td colSpan={2}><Status tone="critical" value="Skipped" /></td>
+                </tr>
+              ))}
+            </tbody>
+          )}
         </table>
         {!data && !error && <div className="muted pad">Loading…</div>}
         {data?.length === 0 && <div className="empty">No clusters found. Upload a config file below.</div>}

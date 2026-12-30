@@ -1,9 +1,10 @@
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { HttpMethod, KubeConfig, KubernetesObjectApi, PatchStrategy, RequestContext } from '@kubernetes/client-node';
 import { Agent, fetch } from 'undici';
 import { LAST_APPLIED, changedFields, editable, isMap, patchBetween } from '../shared/edit.js';
+import { parseKubeconfig } from './kubeconfig.js';
 import { UPLOADED } from '../shared/contexts.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 
@@ -12,6 +13,7 @@ const MAX_CONFIG_BYTES = 1024 * 1024;
 
 let uploads = []; // files uploaded in kubeglass: { file, content, uploadedBy, at }
 let fingerprint = '';
+let problems = []; // config files that were skipped: { file, path, problem }
 let contexts = loadContexts(); // Map: context id -> { kc, name, file, uploaded, current }
 const clients = new Map();
 let order = []; // context ids in the order an administrator chose
@@ -22,14 +24,17 @@ let hidden = new Set(); // context ids an administrator hid from kubeglass
 // Main contexts keep their name as id. Others always get "name [file]", so an id, and any access rule that names it,
 // can never start meaning a different cluster because a file was added.
 function loadContexts() {
+  problems = [];
   const main = mainConfigs();
   const others = otherConfigs(main.map((f) => realpathSync(f)));
   const found = new Map();
   fingerprint = fingerprintFiles();
-  if (main.length || !others.length) {
+  const merged = main.length ? readMain(main) : null;
+  if (merged) addContexts(found, merged, { file: path.basename(main[0]), id: (name) => name, isMain: true });
+  if (!main.length && !others.length && !problems.length) {
     const kc = new KubeConfig();
-    kc.loadFromDefault();
-    addContexts(found, kc, { file: main.length ? path.basename(main[0]) : null, id: (name) => name, isMain: true });
+    kc.loadFromDefault(); // no files at all: maybe this runs inside a cluster
+    addContexts(found, kc, { file: null, id: (name) => name, isMain: true });
   }
   for (const { kc, file } of others) addContexts(found, kc, { file, id: (name) => `${name} [${file}]` });
   for (const { file, content } of uploads) {
@@ -58,7 +63,9 @@ function fingerprintFiles() {
 }
 
 export function reloadIfChanged() {
-  if (fingerprintFiles() !== fingerprint) reloadKubeconfig();
+  if (fingerprintFiles() === fingerprint) return false;
+  reloadKubeconfig();
+  return true;
 }
 
 export function setUploads(list) {
@@ -71,22 +78,52 @@ export const listUploads = () => uploads.map(({ file, uploadedBy, at }) => ({
   file, uploadedBy, at, clusters: allContexts().filter((c) => c.uploaded && c.file === file).map(({ name, server }) => ({ name, server })),
 }));
 
+// Like kubectl, uses all of these files or none. With one missing, a name in the next could start to mean another cluster,
+// and access rules go by name.
+function readMain(files) {
+  const read = files.map((file) => readConfig(file, true));
+  if (read.includes(undefined)) return null;
+  const [first, ...rest] = read.filter(Boolean);
+  for (const kc of rest) first.mergeConfig(kc);
+  return first;
+}
+
 function otherConfigs(skip) {
   if (!existsSync(KUBE_DIR)) return [];
   return readdirSync(KUBE_DIR).sort().flatMap((file) => {
     const full = path.join(KUBE_DIR, file);
-    try {
-      const info = statSync(full);
-      if (file.startsWith('.') || !info.isFile() || info.size > MAX_CONFIG_BYTES || skip.includes(realpathSync(full))) return [];
-      const kc = new KubeConfig();
-      kc.loadFromFile(full);
-      return [{ kc, file }];
-    } catch {
-      console.warn(`kubeglass: skipped ~/.kube/${file}, it is not a readable kubeconfig`); // no details: they could quote credentials
-      return [];
-    }
+    const info = statSync(full, { throwIfNoEntry: false });
+    if (file.startsWith('.') || !info?.isFile() || info.size > MAX_CONFIG_BYTES || skip.includes(realpathSync(full))) return [];
+    const kc = readConfig(full, false);
+    return kc ? [{ kc, file }] : [];
   });
 }
+
+// Returns null for a file without clusters, and undefined for one that kubectl would refuse too. That is remembered for the
+// administrators, unless the file does not even look like a kubeconfig: people keep other things in ~/.kube as well.
+function readConfig(file, isMain) {
+  let text = '';
+  try {
+    text = readFileSync(file, 'utf8');
+    const { clusters, contexts } = parseKubeconfig(text);
+    if (!contexts?.length || !clusters?.some((c) => c.cluster?.server)) return null; // empty, or leftovers
+    const kc = new KubeConfig();
+    kc.loadFromFile(file);
+    return kc;
+  } catch (err) {
+    if (!isMain && !/(?:^|[\s{,])"?(?:clusters|contexts)"?\s*:/m.test(text)) return undefined;
+    const problem = err.code ? 'It cannot be opened.' : err.plain ? err.message : 'Something in it is missing or misspelled.';
+    problems.push({ file: path.basename(file), path: tilde(file), problem });
+    console.warn(`kubeglass: skipped ${tilde(file)}. ${problem}`);
+    return undefined;
+  }
+}
+
+function tilde(file) {
+  return file.startsWith(`${homedir()}${path.sep}`) ? `~${file.slice(homedir().length)}` : file;
+}
+
+export const listConfigProblems = () => problems;
 
 function addContexts(found, kc, { file, id, uploaded = false, isMain = false }) {
   for (const { name, cluster } of kc.getContexts()) {

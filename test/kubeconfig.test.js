@@ -1,6 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { startFakeCluster } from './fake-cluster.js';
@@ -62,6 +62,27 @@ test('files that change are noticed without a reload', () => {
   rmSync(path.join(kubeDir, 'dropped-in'));
   kube.reloadIfChanged();
   assert.ok(!names().includes('x [dropped-in]'));
+});
+
+test('a file kubectl refuses is skipped and named, and the others keep working', () => {
+  const file = path.join(kubeDir, 'config');
+  const good = readFileSync(file, 'utf8');
+  const names = () => kube.listContexts().map((c) => c.name);
+  const before = names();
+  writeFileSync(file, good.replace('"apiVersion":"v1"', '"apiVersion":"v"'));
+  kube.reloadIfChanged();
+  assert.deepEqual(names(), before.filter((n) => n.includes('[')), 'no other cluster takes over a name');
+  assert.deepEqual(kube.listConfigProblems(), [{ file: 'config', path: '~/.kube/config', problem: 'Its "apiVersion" line must say v1.' }], 'other things in the folder are not mentioned');
+  writeFileSync(file, 'clusters: [');
+  kube.reloadKubeconfig();
+  assert.match(kube.listConfigProblems()[0].problem, /mistake in it near line/);
+  writeFileSync(path.join(kubeDir, 'config-broken'), good.replace('"kind":"Config"', '"kind":"Konfig"'));
+  writeFileSync(file, good);
+  kube.reloadKubeconfig();
+  assert.deepEqual([names(), kube.listConfigProblems().map((p) => p.file)], [before, ['config-broken']]);
+  rmSync(path.join(kubeDir, 'config-broken'));
+  kube.reloadKubeconfig();
+  assert.deepEqual(kube.listConfigProblems(), []);
 });
 
 test('labels and kubectl commands point at the right file', () => {
