@@ -1,6 +1,7 @@
 import { CustomObjectsApi } from '@kubernetes/client-node';
 import { configFor, describeError } from './kube.js';
 import { parseCpu, parseMemory } from '../shared/quantity.js';
+import { recordSample } from '../shared/usage.js';
 
 const SAMPLE_MS = 15000;
 const HISTORY_POINTS = 60; // 15 minutes at SAMPLE_MS
@@ -91,36 +92,8 @@ async function sample(context, s) {
     snapshot.error = err.status === 404 || err.status === 503 ? 'metrics-server is not installed or not ready in this cluster' : err.message;
   }
   s.latest = snapshot;
-  record(s, at, snapshot);
-}
-
-function record(s, at, snapshot) {
-  const push = (key, u) => {
-    const series = s.history.get(key) || [];
-    series.push({ t: at, cpu: u.cpu, memory: u.memory });
-    if (series.length > HISTORY_POINTS) series.shift();
-    s.history.set(key, series);
-  };
-  const seen = new Set();
-  const mark = (key, u) => {
-    seen.add(key);
-    push(key, u);
-  };
-
-  const nodes = Object.entries(snapshot.nodes);
-  if (nodes.length) mark('cluster', sum(nodes.map(([, u]) => u)));
-  for (const [name, u] of nodes) mark(`node/${name}`, u);
-
-  const byNamespace = {};
-  for (const [key, u] of Object.entries(snapshot.pods)) {
-    mark(`pod/${key}`, u);
-    const ns = key.split('/')[0];
-    byNamespace[ns] = sum([byNamespace[ns] || { cpu: 0, memory: 0 }, u]);
-  }
-  for (const [ns, u] of Object.entries(byNamespace)) mark(`namespace/${ns}`, u);
-
-  // Forget pods/nodes that disappeared so history does not grow forever.
-  for (const key of s.history.keys()) if (!seen.has(key)) s.history.delete(key);
+  const answered = { nodes: nodeRes.status === 'fulfilled', pods: podRes.status === 'fulfilled' };
+  recordSample(s.history, snapshot, answered, { points: HISTORY_POINTS, ms: HISTORY_POINTS * SAMPLE_MS });
 }
 
 async function namespaceSnapshot(context, namespace, s) {

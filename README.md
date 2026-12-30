@@ -25,7 +25,7 @@ A fast, local Kubernetes dashboard in your browser, in the spirit of Lens. It re
 
 ## Install and run
 
-Requires Node.js 22.19+ and whatever auth tools your kubeconfig uses (for example the `aws` CLI for EKS). It also needs [Yarn](https://yarnpkg.com) 4; `corepack enable` provides the version named in `package.json`.
+Requires Node.js 22.19+ and whatever auth tools your kubeconfig uses (for example the `aws` CLI for EKS). It also needs [Yarn](https://yarnpkg.com) 4; to get it through Node's corepack, run `corepack enable` and then `corepack prepare yarn@4.19.0 --activate`.
 
 ```sh
 yarn install

@@ -26,7 +26,8 @@ export function podStatus(pod) {
 
 // Maps a status string onto the four reserved status tones.
 export function statusTone(status) {
-  const s = String(status).toLowerCase();
+  // "Init:CrashLoopBackOff" is as bad as "CrashLoopBackOff"; a plain "Init" is still only waiting.
+  const s = String(status).toLowerCase().replace(/^init:/, '');
   if (/^(running|ready|active|bound|available|complete|true|normal)$/.test(s)) return 'good';
   if (/^(completed|succeeded|terminating|released)$/.test(s)) return 'neutral';
   if (/(pending|init|containercreating|podinitializing|suspended|progressing|scheduling)/.test(s)) return 'warning';
