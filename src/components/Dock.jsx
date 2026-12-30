@@ -67,7 +67,7 @@ export default function Dock({ dock, setDock }) {
 function LogsView({ tab }) {
   const [container, setContainer] = useState(tab.container);
   const [previous, setPrevious] = useState(!!tab.previous);
-  const [timestamps, setTimestamps] = useState(false);
+  const [timestamps, setTimestamps] = useState(true);
   const [tail, setTail] = useState(500);
   const [follow, setFollow] = useState(true);
   const [filter, setFilter] = useState('');
@@ -118,15 +118,10 @@ function LogsView({ tab }) {
     };
   }, [tab.context, tab.namespace, tab.pod, container, previous, timestamps, tail]);
 
+  // New lines always jump to the bottom while "follow" is ticked, also after scrolling up. Only the user changes it.
   useEffect(() => {
     if (follow && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [lines, follow, filter]);
-
-  const onScroll = () => {
-    const el = scrollRef.current;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30;
-    if (atBottom !== follow) setFollow(atBottom);
-  };
 
   const term = filter.toLowerCase();
   const shown = term ? lines.filter((l) => l.toLowerCase().includes(term)) : lines;
@@ -159,7 +154,7 @@ function LogsView({ tab }) {
         <span className="muted small">{term ? `${shown.length}/${lines.length} lines` : `${lines.length} lines`}{status && ` · ${status}`}</span>
       </div>
       <KubectlHint command={kubectl(tab.context, 'logs', previous ? '--previous' : '-f', tab.pod, `-c ${container}`, `-n ${tab.namespace}`, `--tail=${tail}`, timestamps ? '--timestamps' : '')} />
-      <div className="logs-body" ref={scrollRef} onScroll={onScroll}>
+      <div className="logs-body" ref={scrollRef}>
         {shown.map((l, i) => (
           <div key={i} className="log-line">{term ? <Highlight text={l} term={term} /> : l}</div>
         ))}

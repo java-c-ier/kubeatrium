@@ -59,6 +59,9 @@ export async function startFakeCluster(kubeconfigPath) {
     const [key, def] = kinds.find(([k]) => (PLURAL[k] || k) === parts[0]) || [];
     if (!key) return missing();
     if (parts[2] === 'log') {
+      const refuse = (message) => send(400, { kind: 'Status', status: 'Failure', message, reason: 'BadRequest', code: 400 });
+      if (url.searchParams.get('previous') === 'true') return refuse(`previous terminated container "app" in pod "${parts[1]}" not found`);
+      if (url.searchParams.get('container') === 'starting') return refuse(`container "starting" in pod "${parts[1]}" is waiting to start: ContainerCreating`);
       res.writeHead(200);
       return res.write('hello from the pod\n'); // stays open, like a followed log
     }

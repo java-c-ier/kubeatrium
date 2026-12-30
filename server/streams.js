@@ -1,35 +1,34 @@
 import net from 'node:net';
 import { PassThrough, Writable } from 'node:stream';
 import { randomUUID } from 'node:crypto';
-import { Exec, Log, PortForward, CoreV1Api } from '@kubernetes/client-node';
-import { configFor, describeError, httpError } from './kube.js';
+import { Exec, PortForward, CoreV1Api } from '@kubernetes/client-node';
+import { configFor, describeError, httpError, openLogs } from './kube.js';
 
 const DEFAULT_TAIL_LINES = 500;
+const NO_PREVIOUS_LOGS = "There are no previous logs. This usually means the container hasn't restarted. Untick \"previous\" to see the current ones.";
 const SHELL = ['sh', '-c', 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'];
 
 // Browser <-> pod log stream. Binary frames carry log chunks; text frames are JSON control messages (end/error).
 export async function streamLogs(ws, params) {
   const { context, namespace, pod, container } = params;
   const previous = params.previous === 'true';
-  const out = new Writable({
-    write(chunk, _enc, done) {
-      if (ws.readyState === ws.OPEN) ws.send(chunk, { binary: true });
-      done();
-    },
-  });
-  out.on('finish', () => sendControl(ws, { type: 'end' }));
-  // client-node pipes the HTTP body into `out` without an error handler; aborting it on close would crash the process.
-  out.on('pipe', (src) => src.on('error', () => {}));
+  const abort = new AbortController();
+  ws.on('close', () => abort.abort());
   try {
-    const abort = await new Log(configFor(context).kc).log(namespace, pod, container, out, {
+    const logs = await openLogs(context, namespace, pod, {
+      container,
       follow: !previous,
       previous,
       tailLines: Number(params.tailLines) || DEFAULT_TAIL_LINES,
       timestamps: params.timestamps === 'true',
-    });
-    ws.on('close', () => abort.abort());
+    }, abort.signal);
+    for await (const chunk of logs) if (ws.readyState === ws.OPEN) ws.send(chunk, { binary: true });
+    sendControl(ws, { type: 'end' });
   } catch (err) {
-    sendControl(ws, { type: 'error', message: describeError(err).message });
+    if (abort.signal.aborted) return; // the browser left
+    const { message } = describeError(err);
+    const none = previous && /previous terminated container .* not found/.test(message);
+    sendControl(ws, { type: 'error', message: none ? NO_PREVIOUS_LOGS : message });
     ws.close();
   }
 }

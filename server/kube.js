@@ -106,7 +106,8 @@ function reuseConnections(kc) {
     if (next !== key) {
       close();
       key = next;
-      pool = options.type === 'agent' ? new Agent({ connect: options.connect, keepAliveTimeout: KEEP_ALIVE_MS }) : create(cluster, agentOptions);
+      pool = options.type === 'agent' ? new Agent({ connect: options.connect, keepAliveTimeout: KEEP_ALIVE_MS, bodyTimeout: 0 }) // or logs would stop after 5 quiet minutes
+        : create(cluster, agentOptions);
     }
     return pool;
   };
@@ -248,25 +249,33 @@ export async function editResource(context, key, namespace, name, patch, { origi
 
 // Talks to the API directly, and returns objects as the cluster has them. The library's typed client is slower on long lists
 // and drops fields newer than itself, which an edit would then remove. Without `name` this lists, in one namespace or all.
-async function rawRequest(context, method, key, namespace, name, { patch, query = {} } = {}) {
-  const { kc } = configFor(context);
+async function rawRequest(context, method, key, namespace, name, { patch, query } = {}) {
   const def = kindDef(key);
   const root = def.apiVersion.includes('/') ? 'apis' : 'api';
   const parts = [root, def.apiVersion, ...(def.namespaced && namespace ? ['namespaces', namespace] : []), def.plural || key, ...(name ? [name] : [])];
+  const res = await send(context, method, parts, query, {
+    headers: { Accept: 'application/json', ...(patch && { 'Content-Type': PatchStrategy.MergePatch }) },
+    body: patch && JSON.stringify(patch),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  return res.json();
+}
+
+// Resolves once the logs start, with a stream of them. The library's Log class hides why the cluster refused.
+export async function openLogs(context, namespace, pod, query, signal) {
+  const res = await send(context, 'GET', ['api', 'v1', 'namespaces', namespace, 'pods', pod, 'log'], query, { signal });
+  return res.body;
+}
+
+async function send(context, method, parts, query = {}, options = {}) {
+  const { kc } = configFor(context);
   const params = new URLSearchParams(Object.entries(query).filter(([, v]) => v));
   const url = `${kc.getCurrentCluster().server.replace(/\/$/, '')}/${parts.join('/')}${params.size ? `?${params}` : ''}`;
   const request = new RequestContext(url, HttpMethod[method]);
   await kc.applySecurityAuthentication(request);
-  const res = await fetch(url, {
-    method,
-    headers: { ...request.getHeaders(), Accept: 'application/json', ...(patch && { 'Content-Type': PatchStrategy.MergePatch }) },
-    body: patch && JSON.stringify(patch),
-    dispatcher: request.getDispatcher(),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  const text = await res.text();
-  if (!res.ok) throw httpError(res.status, apiMessage(text)?.slice(0, 2000) || res.statusText);
-  return JSON.parse(text);
+  const res = await fetch(url, { ...options, method, headers: { ...request.getHeaders(), ...options.headers }, dispatcher: request.getDispatcher() });
+  if (!res.ok) throw httpError(res.status, apiMessage(await res.text())?.slice(0, 2000) || res.statusText);
+  return res;
 }
 
 export function httpError(status, message) {

@@ -169,6 +169,17 @@ test('a port that was asked for is used or refused', async () => {
   await assert.rejects(startServer({ port: Number(new URL(app.url).port), exactPort: true }), /already in use/);
 });
 
+test('refused logs say why', async () => {
+  const reason = (params) => new Promise((resolve, reject) => {
+    const query = new URLSearchParams({ context: 'staging', namespace: 'team-a', pod: 'web-1', container: 'app', ...params });
+    new WebSocket(`${app.url.replace('http', 'ws')}/ws/logs?${query}`, { headers: { cookie: admin } }).once('message', (data) => resolve(JSON.parse(data))).once('error', reject);
+  });
+  const none = await reason({ previous: 'true' });
+  assert.equal(none.type, 'error');
+  assert.match(none.message, /^There are no previous logs\./);
+  assert.deepEqual(await reason({ container: 'starting' }), { type: 'error', message: 'container "starting" in pod "web-1" is waiting to start: ContainerCreating' });
+});
+
 test('connections to the cluster are reused', async () => {
   await call(admin, 'GET', '/resources/pods?context=staging');
   const before = cluster.connections();
