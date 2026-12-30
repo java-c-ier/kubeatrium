@@ -89,6 +89,14 @@ const MEM_NODE = nodeUsageCol('Memory used', 'memory', fmtMem, parseMemory);
 const CPU_WL = workloadUsageCol('CPU', 'cpu', fmtCpu);
 const MEM_WL = workloadUsageCol('Memory', 'memory', fmtMem);
 
+// The size asked for, so an edit shows at once: some storage never resizes the volume itself. A claim can also be bound to a
+// larger volume than it asked for, and then has all of that.
+function claimSize(o) {
+  const requested = o.spec.resources?.requests?.storage || '';
+  const actual = o.status?.capacity?.storage || '';
+  return parseMemory(actual) > parseMemory(requested) ? actual : requested;
+}
+
 export const COLUMNS = {
   pods: [
     name, namespace,
@@ -185,7 +193,7 @@ export const COLUMNS = {
   pvcs: [
     name, namespace,
     status((o) => o.status?.phase || ''),
-    { label: 'Capacity', value: (o) => o.status?.capacity?.storage || o.spec.resources?.requests?.storage || '' },
+    { label: 'Size', value: claimSize },
     { label: 'Storage class', value: (o) => o.spec.storageClassName || '' },
     { label: 'Volume', value: (o) => o.spec.volumeName || '' },
     created,
