@@ -62,7 +62,7 @@ function Dashboard({ data, context, namespace, actions, onKind }) {
           <UsageSummary label={namespace ? `Memory · ${namespace}` : nodes ? 'Cluster memory' : 'Memory'} used={usage.used.memory} requested={usage.requested.memory} limits={usage.limits.memory} capacity={usage.capacity?.memory} format={fmtMem} points={trend('memory')} />
         </div>
       ) : usage?.error ? (
-        <ErrorBox error={{ message: `Resource usage unavailable: ${plain(usage.error)}` }} />
+        <ErrorBox error={{ message: `CPU and memory usage can't be shown. ${plain(usage.error)}` }} />
       ) : null}
 
       <div className="panels">

@@ -90,7 +90,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
       </header>
       <KubectlHint command={kubectl(context, 'get', kind, def.namespaced ? nsFlag(ns) : '', kind === 'pods' ? '-o wide' : '')} />
       {(kind === 'pods' || kind === 'nodes') && <KubectlHint command={kubectl(context, 'top', kind === 'pods' ? 'pods' : 'nodes', kind === 'pods' ? nsFlag(ns) : '', '--sort-by=cpu')} />}
-      {metrics && !metrics.available && metrics.error && (kind === 'pods' || kind === 'nodes' || isWorkload) && <ErrorBox error={{ message: `Usage unavailable: ${plain(metrics.error)}` }} />}
+      {metrics && !metrics.available && metrics.error && (kind === 'pods' || kind === 'nodes' || isWorkload) && <ErrorBox error={{ message: `CPU and memory usage can't be shown. ${plain(metrics.error)}` }} />}
       <ErrorBox error={error} />
       <div className="table-wrap">
         <table className={`table ${view.active ? 'windowed' : ''}`} aria-rowcount={rows.length + 1}>

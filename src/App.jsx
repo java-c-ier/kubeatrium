@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { api, resourcePath } from './api.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 import { countOf, forwardHost, isProd, kubectl, shortContext, storage, store } from './util.js';
-import { forgetData, useClickBeside, useClosing, PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
+import { FIRST_CLUSTER, forgetData, useClickBeside, useClosing, PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
 import { Activity, LayoutDashboard, LayoutGrid, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
 import { KIND_ICONS } from './icons.js';
 import { plain } from './messages.js';
+import { APP_TITLE } from './title.js';
 import { toast } from './toast.jsx';
 import { AccessContext } from './access.js';
 import { namespacesOf } from '../shared/permissions.js';
@@ -50,7 +51,8 @@ function restartNote(kind, uses) {
 }
 
 export default function App({ user, theme, onSession }) {
-  const [initial] = useState(() => savedPage(user.id) || { context: storage('context', null), kind: storage('kind', 'pods'), view: 'overview', selected: null, adminPage: null });
+  const [startFresh] = useState(() => location.hash === FIRST_CLUSTER); // a new tab opened from the logo
+  const [initial] = useState(() => savedPage(user.id) || { context: startFresh ? null : storage('context', null), kind: storage('kind', 'pods'), view: 'overview', selected: null, adminPage: null });
   const [landed, setLanded] = useState(() => !!savedPage(user.id) || initial.context !== null); // false just after sign-in
   const [contexts, setContexts] = useState(null);
   const [loadError, setLoadError] = useState(null);
@@ -75,6 +77,12 @@ export default function App({ user, theme, onSession }) {
     return true;
   });
 
+  useEffect(() => {
+    if (startFresh) history.replaceState(history.state, '', location.pathname); // so reloading keeps the page shown by then
+  }, [startFresh]);
+
+  // Skipped config files are named once when the app opens, and after every reload.
+  const warned = useRef(new Set());
   const loadContexts = useCallback(async (reload = false) => {
     try {
       setContexts(await api(reload ? '/contexts/reload' : '/contexts', { method: reload ? 'POST' : 'GET' }));
@@ -335,10 +343,10 @@ export default function App({ user, theme, onSession }) {
   const panel = useClosing(selected, `${contextName}/${view}/${kind}`);
   useClickBeside(!!selected && !page && !dialog && !paletteOpen, () => actions.close());
 
-  const title = ctx ? `${shortContext(ctx.name)} · kubeglass` : 'kubeglass';
+  const title = ctx ? `${shortContext(ctx.name)} · ${APP_TITLE}` : APP_TITLE;
   useEffect(() => {
     document.title = title;
-    return () => { document.title = 'kubeglass'; }; // signed out: do not leave a cluster's name in the tab
+    return () => { document.title = APP_TITLE; }; // signed out: do not leave a cluster's name in the tab
   }, [title]);
 
   const confirm = (props) => ask(ConfirmDialog, { ...props, prod: false });

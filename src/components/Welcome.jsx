@@ -8,9 +8,8 @@ export default function Welcome({ contexts, error, onConnect, onReload }) {
   return (
     <div className="welcome">
       <div className="welcome-inner">
-        <div className="brand"><span className="brand-mark" /> kubeglass</div>
         <div className="welcome-header">
-          <p className="muted" style={{ margin: 0 }}>Pick a cluster to connect.</p>
+          <h2>Pick a cluster to connect.</h2>
           {onReload && <button className="btn" onClick={onReload}><RefreshCw size={14} /> Reload kubeconfig</button>}
         </div>
         <KubectlHint command="kubectl config get-contexts" />

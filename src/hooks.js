@@ -124,6 +124,9 @@ export function useDropdown() {
   return { ...state, isOpen: state.shown && !state.closing, open, close };
 }
 
+// Address of a page that starts at the first cluster, instead of the one used last.
+export const FIRST_CLUSTER = '#first-cluster';
+
 const WINDOW_FROM = 200; // shorter tables are drawn whole
 const WINDOW_STEP = 10;
 const WINDOW_MARGIN = 15;
