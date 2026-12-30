@@ -17,7 +17,7 @@ import { Sparkline, UsageMeter, aggregate, containerResources, fmtCpu, fmtMem, h
 import { useAccess } from '../access.js';
 import { parseCpu, parseMemory } from '../../shared/quantity.js';
 
-export default function Details({ context, item, actions, refreshSignal }) {
+export default function Details({ context, item, closing, onClosed, actions, refreshSignal }) {
   const def = KINDS[item.kind];
   const { user, allow, allowList } = useAccess();
   const may = (action) => allow(item.kind, item.namespace, item.name, action);
@@ -44,7 +44,7 @@ export default function Details({ context, item, actions, refreshSignal }) {
   const Icon = KIND_ICONS[item.kind];
 
   return (
-    <aside className="drawer">
+    <aside className={`drawer ${closing ? 'closing' : ''}`} inert={closing} onAnimationEnd={(e) => closing && e.target === e.currentTarget && onClosed()}>
       <header className="drawer-header">
         <span className="kind-icon"><Icon size={17} /></span>
         <div className="drawer-title">
@@ -417,7 +417,7 @@ function RelatedPods({ context, namespace, labelSelector, fieldSelector, actions
           <thead><tr>{cols.map((c) => <th key={c.label}>{c.label}</th>)}</tr></thead>
           <tbody>
             {data.map((p) => (
-              <tr key={p.metadata.uid} onClick={() => actions.select('pods', p.metadata.namespace, p.metadata.name)}>
+              <tr key={p.metadata.uid} data-row onClick={() => actions.select('pods', p.metadata.namespace, p.metadata.name)}>
                 {cols.map((c) => <td key={c.label}>{c.render ? c.render(p, ctx) : c.value(p, ctx)}</td>)}
               </tr>
             ))}

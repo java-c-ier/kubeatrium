@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { api, resourcePath } from './api.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 import { countOf, forwardHost, isProd, kubectl, shortContext, storage, store } from './util.js';
-import { forgetData, PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
+import { forgetData, useClickBeside, useClosing, PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
 import { Activity, LayoutDashboard, LayoutGrid, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
 import { KIND_ICONS } from './icons.js';
 import { plain } from './messages.js';
@@ -331,6 +331,10 @@ export default function App({ user, theme, onSession }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [dialog, paletteOpen]);
 
+  const access = useMemo(() => ({ user, context: contextName }), [user, contextName]);
+  const panel = useClosing(selected, `${contextName}/${view}/${kind}`);
+  useClickBeside(!!selected && !page && !dialog && !paletteOpen, () => actions.close());
+
   const title = ctx ? `${shortContext(ctx.name)} · kubeglass` : 'kubeglass';
   useEffect(() => {
     document.title = title;
@@ -359,7 +363,7 @@ export default function App({ user, theme, onSession }) {
   );
 
   return (
-    <AccessContext.Provider value={{ user, context: contextName }}>
+    <AccessContext.Provider value={access}>
     <MetricsContext.Provider value={metrics.data}>
     <div className="app">
       <Rail contexts={contexts || []} active={ctx && !page ? contextName : null} home={!ctx && !page} onSelect={guarded(connect)} onHome={guarded(() => { setContextName(null); setSelected(null); setAdminPage(null); })} user={user} page={page} onPage={setAdminPage} onPalette={() => setPaletteOpen(true)} />
@@ -399,8 +403,8 @@ export default function App({ user, theme, onSession }) {
                   refreshSignal={refreshSignal}
                 />
               )}
-              {selected && (
-                <Details key={`${selected.kind}/${selected.namespace}/${selected.name}`} context={contextName} item={selected} actions={actions} refreshSignal={refreshSignal} />
+              {panel && (
+                <Details key={`${panel.item.kind}/${panel.item.namespace}/${panel.item.name}`} context={contextName} item={panel.item} closing={panel.closing} onClosed={panel.onClosed} actions={actions} refreshSignal={panel.closing ? 0 : refreshSignal} />
               )}
             </div>
             <Dock dock={dock} setDock={setDock} />

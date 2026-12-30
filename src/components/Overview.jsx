@@ -93,7 +93,7 @@ function Dashboard({ data, context, namespace, actions, onKind }) {
               <thead><tr><th style={{ width: '42%' }}>Name</th><th>Kind</th><th style={{ width: 80 }}>Ready</th>{!namespace && <th>Namespace</th>}</tr></thead>
               <tbody>
                 {degraded.items.map((w) => (
-                  <tr key={w.uid} onClick={() => actions.select(w.kind, w.namespace, w.name)}>
+                  <tr key={w.uid} data-row onClick={() => actions.select(w.kind, w.namespace, w.name)}>
                     <td className="name">{w.name}</td>
                     <td>{KINDS[w.kind].kind}</td>
                     <td className="num"><Status tone={w.ready === 0 ? 'critical' : 'warning'} value={`${w.ready}/${w.want}`} /></td>
@@ -114,7 +114,7 @@ function Dashboard({ data, context, namespace, actions, onKind }) {
               <thead><tr><th style={{ width: '46%' }}>Name</th><th>Status</th><th style={{ width: 80 }}>Restarts</th><th style={{ width: 64 }}>Age</th></tr></thead>
               <tbody>
                 {attention.items.map((p) => (
-                  <tr key={p.uid} onClick={() => actions.select('pods', p.namespace, p.name)}>
+                  <tr key={p.uid} data-row onClick={() => actions.select('pods', p.namespace, p.name)}>
                     <td className="name" title={`${p.namespace}/${p.name}`}>{p.name}</td>
                     <td><Status value={p.status} /></td>
                     <td className="num">{p.restarts}</td>
@@ -135,7 +135,7 @@ function Dashboard({ data, context, namespace, actions, onKind }) {
               <thead><tr><th style={{ width: '24%' }}>Reason</th><th style={{ width: '30%' }}>Object</th><th>Message</th><th style={{ width: 64 }}>Seen</th></tr></thead>
               <tbody>
                 {warnings.items.map((e) => (
-                  <tr key={e.uid} onClick={() => actions.select('events', e.namespace, e.name)}>
+                  <tr key={e.uid} data-row onClick={() => actions.select('events', e.namespace, e.name)}>
                     <td><span className="status"><TriangleAlert size={13} style={{ color: 'var(--warning)' }} />{e.reason}</span></td>
                     <td title={`${e.object.kind}/${e.object.name}`}>{e.object.name}</td>
                     <td className="muted" title={e.message}>{e.message}</td>
@@ -160,7 +160,7 @@ function TopPods({ title, pods, usageKey, namespace, actions, command }) {
         <thead><tr><th style={{ width: '50%' }}>Pod</th>{!namespace && <th>Namespace</th>}<th style={{ width: 170 }}>{usageKey === 'cpu' ? 'CPU' : 'Memory'} (% of limit)</th></tr></thead>
         <tbody>
           {pods.map((p) => (
-            <tr key={p.uid} onClick={() => actions.select('pods', p.namespace, p.name)}>
+            <tr key={p.uid} data-row onClick={() => actions.select('pods', p.namespace, p.name)}>
               <td className="name" title={p.name}>{p.name}</td>
               {!namespace && <td>{p.namespace}</td>}
               <td><UsageMeter used={p.used} req={p.requested} lim={p.limit} format={format} /></td>

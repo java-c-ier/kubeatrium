@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, FileText, Inbox, RotateCw, Scale, Search, SquareTerminal, Trash2 } from 'lucide-react';
 import { api } from '../api.js';
 import { KINDS, RESTARTABLE, SCALABLE } from '../../shared/kinds.js';
@@ -65,6 +65,11 @@ export default function ResourceList({ context, kind, namespace, selected, actio
     return [...filtered].sort((a, b) => compare(col.value(a, ctx), col.value(b, ctx)) * sort.dir);
   }, [data, search, sort, columns, ctx]);
 
+  // The same functions on every render, calling the latest ones, so that rows which did not change are not drawn again.
+  const latest = useRef(actions);
+  latest.current = actions;
+  const [rowActions] = useState(() => Object.fromEntries(Object.keys(actions).map((name) => [name, (...args) => latest.current[name](...args)])));
+
   const view = useRowWindow(rows.length);
   // Only some rows are drawn in a long table, so one hidden row with the widest cells keeps the columns from moving while scrolling.
   const widest = useMemo(() => (view.active ? columns.map((c) => c.usage ? data[0] : data.reduce((a, b) => (String(c.value(b, ctx)).length > String(c.value(a, ctx)).length ? b : a))) : null), [view.active, data, columns, ctx]);
@@ -104,7 +109,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
             {widest && (
               <tr className="sizer" aria-hidden="true" inert>
                 {columns.map((c, i) => <td key={c.label} className={c.mono ? 'mono' : c.num ? 'num' : ''}><div>{c.render ? c.render(widest[i], ctx) : c.value(widest[i], ctx)}</div></td>)}
-                {hasActions && <td className="actions-col"><div><RowActions kind={kind} obj={data[0]} actions={actions} /></div></td>}
+                {hasActions && <td className="actions-col"><div><RowActions kind={kind} obj={data[0]} actions={rowActions} /></div></td>}
               </tr>
             )}
             {view.above > 0 && <tr className="spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: view.above }} /></tr>}
@@ -116,18 +121,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
               ))}
             {rows.slice(view.start, view.end).map((o, i) => {
               const isSel = selected?.kind === kind && selected?.name === o.metadata.name && selected?.namespace === o.metadata.namespace;
-              return (
-                <tr key={o.metadata.uid || `${o.metadata.namespace}/${o.metadata.name}`} data-row aria-rowindex={view.start + i + 2} className={isSel ? 'selected' : ''} onClick={() => actions.select(kind, o.metadata.namespace, o.metadata.name)}>
-                  {columns.map((c) => (
-                    <td key={c.label} className={c.mono ? 'mono' : c.num ? 'num' : ''}>{c.render ? c.render(o, ctx) : c.value(o, ctx)}</td>
-                  ))}
-                  {hasActions && (
-                    <td className="actions-col" onClick={(e) => e.stopPropagation()}>
-                      <RowActions kind={kind} obj={o} actions={actions} />
-                    </td>
-                  )}
-                </tr>
-              );
+              return <Row key={o.metadata.uid || `${o.metadata.namespace}/${o.metadata.name}`} kind={kind} obj={o} index={view.start + i + 2} selected={isSel} columns={columns} ctx={ctx} actions={rowActions} hasActions={hasActions} />;
             })}
             {view.below > 0 && <tr className="spacer" aria-hidden="true"><td colSpan={colCount} style={{ height: view.below }} /></tr>}
           </tbody>
@@ -142,6 +136,23 @@ export default function ResourceList({ context, kind, namespace, selected, actio
     </section>
   );
 }
+
+// Drawing all rows again just to highlight one takes long enough to swallow the start of the details panel's animation.
+const Row = memo(function Row({ kind, obj, index, selected, columns, ctx, actions, hasActions }) {
+  const { namespace, name } = obj.metadata;
+  return (
+    <tr data-row aria-rowindex={index} className={selected ? 'selected' : ''} onClick={() => actions.select(kind, namespace, name)}>
+      {columns.map((c) => (
+        <td key={c.label} className={c.mono ? 'mono' : c.num ? 'num' : ''}>{c.render ? c.render(obj, ctx) : c.value(obj, ctx)}</td>
+      ))}
+      {hasActions && (
+        <td className="actions-col" onClick={(e) => e.stopPropagation()}>
+          <RowActions kind={kind} obj={obj} actions={actions} />
+        </td>
+      )}
+    </tr>
+  );
+});
 
 function RowActions({ kind, obj, actions }) {
   const { allow } = useAccess();

@@ -482,9 +482,16 @@ kbd {
   display: flex;
   flex-direction: column;
   z-index: 5;
-  animation: slide-in .16s ease-out;
+  animation: slide-in .3s cubic-bezier(.22, 1, .36, 1); /* quick start, soft landing */
+  will-change: transform, opacity;
 }
-@keyframes slide-in { from { transform: translateX(24px); opacity: 0; } }
+/* While details are open, a click beside them only closes them (useClickBeside), so rows must not look clickable. */
+.content:has(> .drawer:not(.closing)) > :not(.drawer) :is(tbody tr, th) { cursor: default; }
+.content:has(> .drawer:not(.closing)) > :not(.drawer) tbody tr:not(.selected):hover { background: none; }
+.content:has(> .drawer:not(.closing)) > :not(.drawer) th:not(.sorted):hover { color: var(--muted); }
+.drawer.closing { animation: slide-out .24s cubic-bezier(.4, 0, .2, 1) forwards; pointer-events: none; }
+@keyframes slide-in { from { transform: translateX(56px); opacity: 0; } }
+@keyframes slide-out { to { transform: translateX(56px); opacity: 0; } }
 .drawer-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px 20px; }
 .kind-icon {
   width: 32px; height: 32px;
@@ -736,6 +743,7 @@ kbd {
 .collapse > div { min-height: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .menu, .menu.closing, .popover-menu, .popover-menu.closing { animation-duration: 1ms; }
+  .drawer, .drawer.closing { animation-duration: 1ms; }
   .collapse { transition: none; }
 }
 

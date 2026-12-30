@@ -107,7 +107,7 @@ export default function ResourceUsage({ context, onNamespace, actions }) {
               const [ns, kind, name] = groupBy === 'workload' ? g.key.split('/') : [g.key];
               const series = nsHistory.data?.series?.[g.key];
               return (
-                <tr key={g.key} onClick={() => open(g)} title={groupBy === 'namespace' ? 'Show pods in this namespace' : 'Open details'}>
+                <tr key={g.key} data-row onClick={() => open(g)} title={groupBy === 'namespace' ? 'Show pods in this namespace' : 'Open details'}>
                   <td className="name">{groupBy === 'workload' ? <>{name} <span className="faint small">{kind}</span></> : g.key}</td>
                   {groupBy === 'workload' && <td>{ns}</td>}
                   {COLS.map((c) => <td key={c.label} className="num">{c.render ? c.render(g, total) : c.value(g, total)}</td>)}
