@@ -428,7 +428,7 @@ export default function App({ user, theme, onSession }) {
         </>
       ) : (
         <main className="main">
-          {topbar(LayoutGrid, ['Clusters'])}
+          {topbar(LayoutGrid, ['KubeAtrium'])}
           <div className="content">
             <Welcome contexts={contexts} error={loadError} onConnect={connect} onReload={user.admin ? () => loadContexts(true) : null} />
           </div>
