@@ -90,7 +90,7 @@ Everyone else starts with nothing and gets access through rules, which administr
 - Nodes, persistent volumes and storage classes don't belong to a namespace, so they need a rule for all namespaces.
 - Changes apply to the next request, and end logs, shells and port forwards the user may no longer use.
 - **Shell** also exposes secrets mounted in the pod.
-- **Edit** on anything that runs pods is powerful: its user can run any container in the namespace and read its secrets. Unless the cluster enforces [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-admission/), such a pod can also take over the node it runs on.
+- **Edit** on anything that runs pods is powerful: its user can run any container in the namespace and read its secrets. Only administrators can give pods access to the node they run on (`hostPath`, `privileged`, `hostNetwork` and similar), change pods that already have it, or change a pod's service account. These limits only apply to edits made here; to enforce them for everyone, use [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-admission/) in the cluster.
 - KubeAtrium always talks to the cluster with *your* kubeconfig. Its rules limit what people do through KubeAtrium, not what they can do with their own `kubectl`.
 
 The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell, sign-outs and single wrong passwords are not recorded. Search it by words, action and date. KubeAtrium never deletes entries, but anyone who can write to its database can change them.
@@ -149,6 +149,7 @@ Layout:
 | `server/overview.js` | the Overview page's numbers, from full lists |
 | `server/audit.js` | audit log |
 | `server/db.js` | SQLite storage for users, rules, settings and the audit log |
+| `server/limits.js` | which pod changes are for administrators only |
 | `server/kubeconfig.js` | refuses the kubeconfig files that kubectl refuses |
 | `server/upload.js` | checks on uploaded kubeconfig files |
 | `server/kube.js` | kubeconfig contexts and generic resource CRUD |
@@ -163,8 +164,6 @@ Layout:
 
 ## Roadmap
 
-- Secret values for administrators only
-- Limits on what Edit can change in pods, so it cannot reach beyond its namespace
 - Access rules tied to a cluster's address, not only its name
 - Custom resources (CRDs)
 

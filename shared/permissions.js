@@ -9,7 +9,7 @@ export const ACTIONS = {
   forward: { label: 'Forward', hint: 'Forward ports' },
   scale: { label: 'Scale', hint: 'Change the replica count' },
   restart: { label: 'Restart', hint: 'Rolling restart' },
-  edit: { label: 'Edit', hint: 'Change the live YAML. On workloads this allows running anything in the namespace, which can read its secrets.' },
+  edit: { label: 'Edit', hint: 'Change the live YAML. On workloads this allows running anything in the namespace, which can read its secrets, but not reaching the server or changing the service account.' },
   delete: { label: 'Delete', hint: 'Delete the resource' },
 };
 

@@ -394,6 +394,32 @@ test('an edit is refused when it is stale, misspelled, empty or changes identity
   assert.equal((await call(dev, 'GET', `${url}/edit${Q}`)).status, 403);
 });
 
+test('an edit by a member cannot reach beyond the namespace', async () => {
+  await setGrants([{ context: 'staging', namespaces: ['team-a'], permissions: { deployments: ['edit'] } }]);
+  const url = editUrl('deployments', 'team-a', 'web');
+  const live = cluster.objects.deployments.find((d) => d.metadata.namespace === 'team-a');
+  const pod = () => live.spec.template.spec;
+  const save = (body, cookie = dev) => call(cookie, 'PUT', url + Q, body);
+  const hostPath = (o) => { o.spec.template.spec.volumes = [{ name: 'host', hostPath: { path: '/' } }]; };
+  const refused = await save(await openEdit(dev, url, hostPath));
+  assert.deepEqual([refused.status, refused.data.message], [403, 'Only administrators can use "hostPath", because it gives the pod access to the server it runs on.']);
+  assert.equal(pod().volumes, undefined);
+  const [entry] = (await call(admin, 'GET', '/audit')).data.entries;
+  assert.deepEqual([entry.user, entry.action, !!entry.error], ['dev', 'edit', true], 'the attempt is in the audit log');
+
+  assert.equal((await save(await openEdit(admin, url, hostPath), admin)).status, 200, 'administrators are not limited');
+  assert.equal(pod().volumes.length, 1);
+  const image = (o) => { o.spec.template.spec.containers[0].image = 'mine'; };
+  assert.equal((await save(await openEdit(dev, url, image))).status, 403);
+  // The browser's copy is not trusted: hiding the volume from it changes nothing.
+  const forged = await openEdit(dev, url, image);
+  for (const o of [forged.original, forged.edited]) delete o.spec.template.spec.volumes;
+  assert.equal((await save(forged)).status, 403);
+  assert.notEqual(pod().containers[0].image, 'mine');
+  assert.equal((await save(await openEdit(dev, url, (o) => { delete o.spec.template.spec.volumes; }))).status, 200);
+  assert.equal((await save(await openEdit(dev, url, image))).status, 200);
+});
+
 test('editing restarts the pods that need the change', async () => {
   const uses = { deployments: ['view'], configmaps: ['edit'] };
   const grant = (deployments) => setGrants([{ context: 'staging', namespaces: ['team-a'], permissions: { ...uses, deployments } }]);

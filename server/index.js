@@ -331,7 +331,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
     const r = authorizeEdit(req);
     const { patch, changed } = planEdit(...r.slice(1), req.body);
     // Field names only: values may be secret.
-    await audited({ ...entryFor(req, 'edit', r), changed: changed.slice(0, 20) }, () => editResource(...r, patch, req.body));
+    await audited({ ...entryFor(req, 'edit', r), changed: changed.slice(0, 20) }, () => editResource(...r, patch, req.body, !req.user.admin));
     // The edit is saved from here on, so a failed restart is reported and not thrown.
     try {
       const { restarts, others } = (await affected(req.user, r)) || { restarts: [], others: 0 };

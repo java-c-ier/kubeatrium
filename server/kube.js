@@ -5,6 +5,7 @@ import { HttpMethod, KubeConfig, KubernetesObjectApi, PatchStrategy, RequestCont
 import { Agent, fetch } from 'undici';
 import { LAST_APPLIED, changedFields, editable, isMap, patchBetween } from '../shared/edit.js';
 import { parseKubeconfig } from './kubeconfig.js';
+import { beyondNamespace } from './limits.js';
 import { UPLOADED } from '../shared/contexts.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 
@@ -309,8 +310,9 @@ export function planEdit(key, namespace, name, { original, edited } = {}) {
 
 // Applies the patch unless someone changed the same fields since `original` was read. Other changes, such as a controller
 // updating the object meanwhile, are kept. `resourceVersion` closes the gap between this check and the write.
+// `limited` is for everyone but administrators, and refuses what would reach beyond the namespace.
 // Workloads always roll out new pods: a changed template does that by itself, anything else gets a restart in the same write.
-export async function editResource(context, key, namespace, name, patch, { original, uid }) {
+export async function editResource(context, key, namespace, name, patch, { original, uid }, limited) {
   const restart = RESTARTABLE.has(key) && !('template' in (patch.spec ?? {})) && (patch.spec === undefined || isMap(patch.spec));
   const change = restart ? { ...patch, spec: { ...patch.spec, ...restartSpec() } } : patch;
   for (let attempt = 1; ; attempt++) {
@@ -318,6 +320,8 @@ export async function editResource(context, key, namespace, name, patch, { origi
     if (live.metadata.uid !== uid) throw httpError(409, `${name} was deleted and created again since you opened it. Open it again before editing.`);
     const stale = changedFields(patch, editable(original), editable(live));
     if (stale.length) throw httpError(409, 'Someone else changed the same settings while you were editing. Copy your changes, click Cancel, then edit it again.');
+    const refusal = limited && beyondNamespace(key, live, patch);
+    if (refusal) throw httpError(403, refusal);
     try {
       const { resourceVersion } = live.metadata;
       return await rawRequest(context, 'PATCH', key, namespace, name, {
