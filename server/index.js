@@ -103,7 +103,6 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
     if (req.session) {
       endSession(req.session);
       endRevokedAccess();
-      record({ user: req.user.username, action: 'signout' });
     }
     res.clearCookie(COOKIE, cookieFor(res));
     res.json({ ok: true });

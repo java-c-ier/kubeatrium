@@ -957,7 +957,13 @@ kbd {
 /* ---------- Audit log ---------- */
 .audit-filters { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .audit-filters input[type='date'] { width: 140px; }
-.audit-more { display: flex; align-items: center; gap: 12px; padding: 14px 24px; }
+.pagination { display: flex; align-items: center; gap: 12px; padding: 10px 24px; border-top: 1px solid var(--border); }
+.pagination > .muted { margin-right: auto; }
+.pagination { font-variant-numeric: tabular-nums; }
+.pagination .select { width: 130px; }
+.page-number { min-width: 96px; text-align: center; }
+.audit { scrollbar-gutter: stable; }
+.audit .table { table-layout: fixed; min-width: 1100px; }
 .audit .table tbody tr { cursor: default; }
 .audit .table th { cursor: default; }
 .audit .table th:hover { color: var(--muted); }

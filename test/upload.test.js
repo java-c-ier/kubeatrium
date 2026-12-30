@@ -88,6 +88,8 @@ test('uploads and removals are in the audit log, without credentials', async () 
   const { entries } = (await call(admin, 'GET', '/audit?action=config')).data;
   assert.deepEqual(entries.map((e) => [e.changed[0], !!e.error]).reverse(), [['uploaded uat.yaml', false], ['uploaded uat.yaml', true], ['replaced uat.yaml', false], ['uploaded uat.yaml', true], ['removed uat.yaml', false], ['uploaded uat.yaml', false]]);
   assert.ok(!JSON.stringify(entries).includes('token'));
+  const sizeOf = async (size) => (await call(admin, 'GET', `/audit?size=${size}`)).data.size;
+  assert.deepEqual([await sizeOf(10), await sizeOf(50), await sizeOf(9999), await sizeOf('x')], [10, 50, 10, 10], 'only the offered page sizes');
 });
 
 const config = (user = {}, cluster = {}) => JSON.stringify({

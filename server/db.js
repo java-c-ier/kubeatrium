@@ -181,8 +181,8 @@ export function addAudit({ at, ...entry }) {
   db.prepare('INSERT INTO audit (at, action, search, entry) VALUES (?, ?, ?, ?)').run(time, entry.action, words.filter(Boolean).join(' ').toLowerCase(), JSON.stringify(entry));
 }
 
-// Newest first. Each of `terms` must match; a term is a list of alternatives. `from` and `to` are times in milliseconds.
-export function findAudit({ action, terms = [], from, to, limit }) {
+// One page of entries, newest first. Each of `terms` must match; a term is a list of alternatives. `from` and `to` are times in milliseconds.
+export function findAudit({ action, terms = [], from, to, page = 1, limit }) {
   const where = [];
   const values = [];
   const add = (sql, ...args) => {
@@ -195,6 +195,8 @@ export function findAudit({ action, terms = [], from, to, limit }) {
   for (const term of terms) add(`(${term.map(() => 'instr(search, ?) > 0').join(' OR ')})`, ...term);
   const filter = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const { matching } = db.prepare(`SELECT count(*) AS matching FROM audit ${filter}`).get(...values);
-  const rows = db.prepare(`SELECT id, at, entry FROM audit ${filter} ORDER BY at DESC, id DESC LIMIT ?`).all(...values, limit);
-  return { matching, entries: rows.map((r) => ({ id: r.id, at: new Date(r.at).toISOString(), ...JSON.parse(r.entry) })) };
+  const pages = Math.max(1, Math.ceil(matching / limit));
+  const shown = Math.min(page, pages);
+  const rows = db.prepare(`SELECT id, at, entry FROM audit ${filter} ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`).all(...values, limit, (shown - 1) * limit);
+  return { matching, page: shown, pages, size: limit, entries: rows.map((r) => ({ id: r.id, at: new Date(r.at).toISOString(), ...JSON.parse(r.entry) })) };
 }

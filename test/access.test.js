@@ -540,6 +540,7 @@ test('signing out ends the session itself, with its streams', async () => {
   const [ws, kept] = [await openLogs(cookie), await openLogs(other)];
   const closed = once(ws, 'close');
   await call(cookie, 'POST', '/auth/logout');
+  assert.equal((await call(admin, 'GET', '/audit?action=signout')).data.matching, 0, 'signing out is not recorded');
   await closed;
   assert.equal((await call(cookie, 'GET', '/contexts')).status, 401, 'a copy of the cookie is useless');
   assert.equal(await openLogs(cookie), null);

@@ -134,7 +134,7 @@ test('the audit log is searched by words, action and time', () => {
     db.addAudit({ at: at(3), user: 'root', action: 'access', target: 'dev', clusters: [{ context: 'uat', change: 'added' }] });
     const names = (f) => { const r = db.findAudit({ limit: 10, ...f }); return [r.matching, ...r.entries.map((e) => e.action)]; };
     const ms = (h) => Date.UTC(2026, 11, 29, h);
-    return { all: names({}), one: names({ limit: 1 }), kind: names({ terms: [['configmap/settings']] }), both: names({ terms: [['root'], ['uat']] }), either: names({ terms: [['nothing', 'prod']] }),
+    return { all: names({}), one: names({ limit: 1 }), last: names({ limit: 2, page: 2 }), beyond: [db.findAudit({ limit: 2, page: 9 }).page, ...names({ limit: 2, page: 9 })], kind: names({ terms: [['configmap/settings']] }), both: names({ terms: [['root'], ['uat']] }), either: names({ terms: [['nothing', 'prod']] }),
       literal: names({ terms: [['%_']] }), action: names({ action: 'delete' }), from: names({ from: ms(2) }), to: names({ to: ms(2) }) };`);
-  assert.deepEqual(found, { all: [3, 'access', 'delete', 'edit'], one: [3, 'access'], kind: [1, 'edit'], both: [2, 'access', 'edit'], either: [1, 'delete'], literal: [1, 'delete'], action: [1, 'delete'], from: [2, 'access', 'delete'], to: [1, 'edit'] });
+  assert.deepEqual(found, { all: [3, 'access', 'delete', 'edit'], one: [3, 'access'], last: [3, 'edit'], beyond: [2, 3, 'edit'], kind: [1, 'edit'], both: [2, 'access', 'edit'], either: [1, 'delete'], literal: [1, 'delete'], action: [1, 'delete'], from: [2, 'access', 'delete'], to: [1, 'edit'] });
 });

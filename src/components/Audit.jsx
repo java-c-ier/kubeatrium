@@ -1,20 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollText, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ScrollText, Search } from 'lucide-react';
 import { api } from '../api.js';
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '../../shared/audit.js';
 import { KINDS } from '../../shared/kinds.js';
 import { ACTIONS } from '../../shared/permissions.js';
 import { Status } from '../columns.jsx';
 import { usePoll } from '../hooks.js';
 import { plain } from '../messages.js';
 import { formatTime, zoneOffset } from '../time.js';
-import { age, countOf } from '../util.js';
+import { countOf, storage, store } from '../util.js';
 import { clusterName } from './Users.jsx';
 import Select from './Select.jsx';
 import ErrorBox from './ErrorBox.jsx';
 
 const POLL_MS = 30000;
-const PAGE = 200;
-const MAX_ROWS = 1000; // what the server returns at most
 const TYPING_MS = 250;
 
 const PERIODS = [
@@ -36,7 +35,6 @@ const LABELS = {
   ...Object.fromEntries(['edit', 'delete', 'scale', 'restart', 'shell', 'reveal', 'forward'].map((a) => [a, ACTIONS[a].label])),
   'forward-stop': 'Stop forward',
   signin: 'Sign in',
-  signout: 'Sign out',
   lockout: 'Sign-in locked',
   password: 'Change own password',
   'user-add': 'Add user',
@@ -63,7 +61,6 @@ export default function Audit() {
   const [action, setAction] = useState('');
   const [period, setPeriod] = useState('');
   const [dates, setDates] = useState({ from: '', to: '' });
-  const [limit, setLimit] = useState(PAGE);
   useEffect(() => {
     const timer = setTimeout(() => setQ(search.trim()), TYPING_MS);
     return () => clearTimeout(timer);
@@ -73,13 +70,29 @@ export default function Audit() {
     if (period !== 'dates') return { q, action, from: period && midnight(-Number(period)) };
     return { q, action, from: dates.from && midnight(0, dates.from), to: dates.to && midnight(1, dates.to) };
   }, [q, action, period, dates]);
-  useEffect(() => setLimit(PAGE), [filters]);
-  const { data: fresh, error } = usePoll(() => api('/audit', { query: { ...filters, limit } }), [filters, limit], { interval: POLL_MS });
+  const [size, setSize] = useState(() => { // remembered in this browser
+    const saved = storage('auditPageSize', DEFAULT_PAGE_SIZE);
+    return PAGE_SIZES.includes(saved) ? saved : DEFAULT_PAGE_SIZE;
+  });
+  const [turned, setTurned] = useState({ filters, page: 1 });
+  const page = turned.filters === filters ? turned.page : 1; // other filters start at the first page again
+  const table = useRef(null);
+  const { data: fresh, error } = usePoll(() => api('/audit', { query: { ...filters, page, size } }), [filters, page, size], { interval: POLL_MS });
   // The last answer stays while the next one loads, so the table does not blink on every filter change.
   const last = useRef(null);
   if (fresh) last.current = fresh;
   const data = fresh || last.current;
   const rows = data?.entries || [];
+  const first = data ? (data.page - 1) * data.size : 0;
+  const goTo = (n) => {
+    setTurned({ filters, page: n });
+    table.current.scrollTop = 0;
+  };
+  const resize = (n) => {
+    setSize(n);
+    store('auditPageSize', n);
+    goTo(Math.floor(first / n) + 1); // the page with the entry that was on top
+  };
   const filtered = !!(q || action || filters.from || filters.to);
 
   return (
@@ -102,17 +115,19 @@ export default function Audit() {
         </div>
       </header>
       <ErrorBox error={error} />
-      <div className="table-wrap audit">
+      <div className="table-wrap audit" ref={table}>
         <table className="table">
+          {/* Fixed widths, so the columns stay put from page to page. The two without one share what is left. */}
+          <colgroup><col style={{ width: 230 }} /><col style={{ width: '11%' }} /><col /><col /><col style={{ width: '11%' }} /><col style={{ width: '12%' }} /><col style={{ width: 150 }} /></colgroup>
           <thead><tr><th>Time ({zoneOffset()})</th><th>User</th><th>Action</th><th>Resource</th><th>Namespace</th><th>Cluster</th><th>Result</th></tr></thead>
           <tbody>
             {rows.map((e) => (
               <tr key={e.id}>
-                <td className="num">{formatTime(e.at)} <span className="muted small">{age(e.at)} ago</span></td>
-                <td className="name">{e.user}</td>
-                <td>{LABELS[e.action] || e.action} <span className="muted">{details(e)}</span></td>
+                <td className="num">{formatTime(e.at)}</td>
+                <td className="name" title={e.user}>{e.user}</td>
+                <td title={details(e)}>{LABELS[e.action] || (e.action === 'signout' ? 'Sign out' : e.action)} <span className="muted">{details(e)}</span></td>
                 <td title={what(e)}>{what(e) || <span className="faint">–</span>}</td>
-                <td>{e.namespace || <span className="faint">–</span>}</td>
+                <td title={e.namespace}>{e.namespace || <span className="faint">–</span>}</td>
                 <td title={clustersOf(e).join(', ')}>{clusterNames(e) || <span className="faint">–</span>}</td>
                 <td title={e.error}>{e.error ? <Status tone="critical" value={`Failed: ${plain(e.error)}`} /> : <Status tone="good" value="Done" />}</td>
               </tr>
@@ -121,13 +136,16 @@ export default function Audit() {
         </table>
         {!data && !error && <div className="muted pad">Loading…</div>}
         {data && rows.length === 0 && <div className="empty"><ScrollText size={28} />{filtered ? 'No entries match these filters' : 'Nothing recorded yet. Sign-ins and changes will appear here.'}</div>}
-        {data && data.matching > rows.length && (
-          <div className="audit-more muted">
-            Showing the newest {rows.length} of {data.matching}.
-            {rows.length < MAX_ROWS ? <button className="btn" onClick={() => setLimit((n) => Math.min(n + PAGE, MAX_ROWS))}>Show more</button> : ' Narrow it down with the filters to see older ones.'}
-          </div>
-        )}
       </div>
+      {data && data.matching > PAGE_SIZES[0] && (
+        <nav className="pagination" aria-label="Audit log pages">
+          <span className="muted">{first + 1}–{first + rows.length} of {data.matching}</span>
+          <Select label="Entries per page" value={size} onChange={resize} options={PAGE_SIZES.map((n) => ({ value: n, label: `${n} per page` }))} />
+          <button className="btn" disabled={!fresh || data.page <= 1} onClick={() => goTo(data.page - 1)}><ChevronLeft size={14} /> Previous</button>
+          <span className="page-number">Page {data.page} of {data.pages}</span>
+          <button className="btn" disabled={!fresh || data.page >= data.pages} onClick={() => goTo(data.page + 1)}>Next <ChevronRight size={14} /></button>
+        </nav>
+      )}
     </section>
   );
 }

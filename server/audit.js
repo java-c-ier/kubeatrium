@@ -1,9 +1,8 @@
+import { DEFAULT_PAGE_SIZE, PAGE_SIZES } from '../shared/audit.js';
 import { getClusterNames } from './auth.js';
 import { addAudit, findAudit } from './db.js';
 import { describeError, httpError } from './kube.js';
 
-const PAGE = 200;
-const MAX_RETURNED = 1000;
 const MAX_TERMS = 10;
 
 export function record(entry) {
@@ -26,8 +25,8 @@ export async function audited(entry, run) {
   }
 }
 
-// Newest first. `q` holds words that must all match, `from` and `to` are ISO times.
-export function readAudit({ q, action, from, to, limit }) {
+// One page, newest first. `q` holds words that must all match, `from` and `to` are ISO times.
+export function readAudit({ q, action, from, to, page, size }) {
   const names = Object.entries(getClusterNames()).map(([context, name]) => [context.toLowerCase(), name.toLowerCase()]);
   // Entries keep a cluster's original name, but people search for the one they gave it.
   const terms = String(q ?? '').toLowerCase().split(/\s+/).filter(Boolean).slice(0, MAX_TERMS)
@@ -37,7 +36,8 @@ export function readAudit({ q, action, from, to, limit }) {
     terms,
     from: time(from),
     to: time(to),
-    limit: Math.min(Math.max(Math.trunc(Number(limit)) || PAGE, 1), MAX_RETURNED),
+    page: Math.max(Math.trunc(Number(page)) || 1, 1),
+    limit: PAGE_SIZES.includes(Number(size)) ? Number(size) : DEFAULT_PAGE_SIZE,
   });
 }
 
