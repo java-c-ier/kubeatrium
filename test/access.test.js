@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -144,6 +145,13 @@ test('lists leave out what tables do not show, details keep it', async () => {
   assert.equal((await get('deployments/team-a/web')).spec.template.spec.containers[0].image, 'nginx:1.29');
   assert.deepEqual((await get('pods'))[0].spec.containers, [{ name: 'app' }]);
   assert.ok((await get('pods/team-a/web-1')).spec.containers[0].image);
+});
+
+test('a WebSocket request for a malformed address is closed', async () => {
+  const { hostname, port } = new URL(app.url);
+  const socket = connect(Number(port), '127.0.0.1');
+  socket.write(`GET // HTTP/1.1\r\nHost: ${hostname}:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`);
+  await new Promise((resolve) => socket.on('error', resolve).on('close', resolve));
 });
 
 test('a proxy can share KubeAtrium at any address, but other sites are refused', async () => {

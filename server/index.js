@@ -377,6 +377,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   const streams = { '/ws/logs': { run: streamLogs, action: 'logs' }, '/ws/exec': { run: streamExec, action: 'shell' } };
   const open = new Map(); // WebSocket -> () => is its user still allowed to use it
   server.on('upgrade', (req, socket, head) => {
+    if (!URL.canParse(req.url, 'http://localhost')) return socket.destroy(); // such as "//"
     const url = new URL(req.url, 'http://localhost');
     const stream = streams[url.pathname];
     if (!stream) return; // not ours (e.g. Vite HMR in dev mode)
