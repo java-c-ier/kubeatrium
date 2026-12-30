@@ -1,4 +1,4 @@
-// Resource kinds kubeglass knows about. Shared by the server (validation) and the UI (sidebar, kubectl hints).
+// Resource kinds KubeAtrium knows about. Shared by the server (validation) and the UI (sidebar, kubectl hints).
 // `plural` is the name in API addresses, where it differs from the key.
 export const KINDS = {
   nodes: { apiVersion: 'v1', kind: 'Node', namespaced: false, label: 'Nodes', group: 'Cluster', kubectl: 'node' },

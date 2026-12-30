@@ -1,5 +1,5 @@
 {
-  "name": "kubeglass",
+  "name": "kubeatrium",
   "version": "1.0.0",
   "description": "A fast, local Kubernetes dashboard in your browser. Reads your kubeconfig, no kubectl memorization needed.",
   "keywords": [
@@ -10,17 +10,18 @@
     "kubectl",
     "ui"
   ],
-  "homepage": "https://github.com/java-c-ier/kubeglass#readme",
+  "homepage": "https://github.com/java-c-ier/kubeatrium#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/java-c-ier/kubeglass.git"
+    "url": "git+https://github.com/java-c-ier/kubeatrium.git"
   },
   "bugs": {
-    "url": "https://github.com/java-c-ier/kubeglass/issues"
+    "url": "https://github.com/java-c-ier/kubeatrium/issues"
   },
   "author": "Jimut Kumar Sahoo (https://github.com/java-c-ier)",
+  "license": "Apache-2.0",
   "type": "module",
-  "bin": "bin/kubeglass.js",
+  "bin": "bin/kubeatrium.js",
   "files": [
     "bin",
     "server",
@@ -31,9 +32,9 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "start": "yarn build && node bin/kubeglass.js",
-    "dev": "node --watch-path=bin --watch-path=server --watch-path=shared bin/kubeglass.js --dev",
-    "dev:server": "node bin/kubeglass.js --dev",
+    "start": "yarn build && node bin/kubeatrium.js",
+    "dev": "node --watch-path=bin --watch-path=server --watch-path=shared bin/kubeatrium.js --dev",
+    "dev:server": "node bin/kubeatrium.js --dev",
     "build": "vite build",
     "prepack": "yarn build",
     "test": "node --test --test-timeout=10000 test/*.test.js"

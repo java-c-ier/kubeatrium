@@ -26,16 +26,16 @@ import { ACTIONS, can, canList, canUseContext, namespacesOf, scopeOf } from '../
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
-const COOKIE = 'kubeglass_session';
+const COOKIE = 'kubeatrium_session';
 const EDIT_LIMIT = '8mb'; // an object may be 1.5 MB, and an edit holds it twice
 const CONFIG_LIMIT = '2mb'; // a kubeconfig may be 1 MB
 const isLarge = (req) => (req.method === 'PUT' && req.path.startsWith('/api/resources/')) || (req.method === 'POST' && req.path === '/api/configs');
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 /**
- * Starts the kubeglass server on 127.0.0.1. Every /api and /ws call needs a session cookie holding a signed JWT, and is
+ * Starts the KubeAtrium server on 127.0.0.1. Every /api and /ws call needs a session cookie holding a signed JWT, and is
  * checked against that user's access rules. The first administrator is created through the setup link printed at startup.
- * A reverse proxy on this machine may share kubeglass at any address. It says which one in X-Forwarded-Host, as Apache does by itself.
+ * A reverse proxy on this machine may share KubeAtrium at any address. It says which one in X-Forwarded-Host, as Apache does by itself.
  * With `exactPort`, a busy port is an error, because a proxy would keep talking to whatever took it.
  */
 export async function startServer({ port, dev = false, exactPort = false } = {}) {
@@ -47,7 +47,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   const server = http.createServer(app);
 
   app.disable('x-powered-by');
-  // No page may show kubeglass in a frame and trick someone into clicking it. Port forwards make this a real risk: the browser
+  // No page may show KubeAtrium in a frame and trick someone into clicking it. Port forwards make this a real risk: the browser
   // treats what a pod serves on another localhost port as the same site.
   app.use((_req, res, next) => {
     res.set({ 'Content-Security-Policy': "frame-ancestors 'none'", 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff' });
@@ -55,7 +55,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   });
   // Blocks DNS-rebinding: a page on evil.example resolving to 127.0.0.1 still sends Host: evil.example.
   app.use((req, res, next) => {
-    if (!isLocalHost(req.headers.host)) return res.status(403).send('kubeglass does not answer on this host');
+    if (!isLocalHost(req.headers.host)) return res.status(403).send('KubeAtrium does not answer on this host');
     next();
   });
   const json = express.json();
@@ -132,7 +132,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   });
   api.get('/configs/problems', requireAdmin, (_req, res) => res.json(listConfigProblems()));
 
-  // Uploaded kubeconfig files. Their contents never leave the server. Removing one only concerns kubeglass's own copy.
+  // Uploaded kubeconfig files. Their contents never leave the server. Removing one only concerns KubeAtrium's own copy.
   api.get('/configs', requireAdmin, (_req, res) => res.json(listUploads()));
   api.post('/configs', requireAdmin, express.json({ limit: CONFIG_LIMIT }), handle(async (req) => {
     const file = uploadName(req.body?.file);
@@ -176,7 +176,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
     endRevokedAccess();
   }
 
-  // Renames a cluster in kubeglass (an empty name restores the original), hides it from everyone or shows it again. Never touches the cluster or the kubeconfig file.
+  // Renames a cluster in KubeAtrium (an empty name restores the original), hides it from everyone or shows it again. Never touches the cluster or the kubeconfig file.
   api.get('/clusters', requireAdmin, (_req, res) => res.json(allContexts()));
   api.put('/clusters', requireAdmin, handle(async (req) => {
     const { context, hidden, name } = req.body || {};
@@ -536,7 +536,7 @@ function isLocalHost(host) {
 }
 
 // Behind a proxy, `Host` is this server and X-Forwarded-Host the address people opened. A proxy appends to what the caller sent, so
-// only the last value counts. Another site's page cannot send this header: browsers ask first, and kubeglass never agrees.
+// only the last value counts. Another site's page cannot send this header: browsers ask first, and KubeAtrium never agrees.
 function sameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;

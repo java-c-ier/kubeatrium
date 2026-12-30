@@ -144,7 +144,7 @@ function ResetPassword({ user, onClose, onDone }) {
   );
   return (
     <Modal title={`Reset password for ${user.username}`} onClose={onClose}>
-      <p className="muted">This signs {user.username} out everywhere. Give them the new password yourself, as kubeglass does not send it.</p>
+      <p className="muted">This signs {user.username} out everywhere. Give them the new password yourself, as KubeAtrium does not send it.</p>
       <form onSubmit={submit}>
         <NewPassword autoFocus value={password} onChange={setPassword} />
         <div className="modal-actions">

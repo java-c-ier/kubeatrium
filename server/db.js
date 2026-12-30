@@ -5,15 +5,20 @@ import { randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { KINDS } from '../shared/kinds.js';
 
-const DIR = process.env.KUBEGLASS_HOME || path.join(homedir(), '.kubeglass');
-const FILE = path.join(DIR, 'kubeglass.db');
-// Where kubeglass kept its data before it had a database.
+// KubeAtrium was called kubeglass before. Data kept under that name is used where it is.
+const DIR = process.env.KUBEATRIUM_HOME || ['.kubeatrium', '.kubeglass'].map((d) => path.join(homedir(), d)).find(hasDatabase) || path.join(homedir(), '.kubeatrium');
+const FILE = path.join(DIR, !existsSync(path.join(DIR, 'kubeatrium.db')) && existsSync(path.join(DIR, 'kubeglass.db')) ? 'kubeglass.db' : 'kubeatrium.db');
+// Where KubeAtrium kept its data before it had a database.
 const OLD_USERS = path.join(DIR, 'auth.json');
 const OLD_AUDIT = path.join(DIR, 'audit.log');
 const SCHEMA_VERSION = 3; // 1 could hold traces of deleted data, 2 had no uploaded configs
 const CONFIGS_TABLE = 'CREATE TABLE configs (file TEXT PRIMARY KEY, content TEXT NOT NULL, uploaded_by TEXT NOT NULL, at INTEGER NOT NULL) STRICT;';
 
 const db = open();
+
+function hasDatabase(dir) {
+  return ['kubeatrium.db', 'kubeglass.db'].some((file) => existsSync(path.join(dir, file)));
+}
 
 function open() {
   mkdirSync(DIR, { recursive: true, mode: 0o700 });
@@ -48,7 +53,7 @@ function eraseLeftovers() {
 
 function prepareSchema() {
   const { user_version: version } = db.prepare('PRAGMA user_version').get();
-  if (version > SCHEMA_VERSION) throw new Error(`${FILE} was written by a newer kubeglass. Update kubeglass to use it.`);
+  if (version > SCHEMA_VERSION) throw new Error(`${FILE} was written by a newer KubeAtrium. Update KubeAtrium to use it.`);
   if (version === 1) {
     db.exec('VACUUM'); // rewrites the file without the space deleted rows left behind
     eraseLeftovers();
@@ -82,7 +87,7 @@ function prepareSchema() {
   });
   // Only once everything is safely stored. Renamed, so that deleting the database later does not bring old users back.
   for (const file of moved) renameSync(file, `${file}.bak`);
-  if (moved.length) console.log(`kubeglass: moved users, access rules and the audit log into ${FILE}. The old files are kept as .bak.`);
+  if (moved.length) console.log(`KubeAtrium: moved users, access rules and the audit log into ${FILE}. The old files are kept as .bak.`);
 }
 
 // An unreadable file must stop startup: starting without its users would reopen the administrator setup.
@@ -107,7 +112,7 @@ function importAudit() {
     try {
       addAudit(JSON.parse(line));
     } catch {
-      console.warn('kubeglass: skipped an unreadable line of the old audit log');
+      console.warn('KubeAtrium: skipped an unreadable line of the old audit log');
     }
   }
   return OLD_AUDIT;

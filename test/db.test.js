@@ -6,7 +6,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 
-const root = mkdtempSync(path.join(tmpdir(), 'kubeglass-db-'));
+const root = mkdtempSync(path.join(tmpdir(), 'kubeatrium-db-'));
 after(() => rmSync(root, { recursive: true }));
 
 const home = (name, files = {}) => {
@@ -20,7 +20,7 @@ const start = (dir, code) => JSON.parse(execFileSync(process.execPath, ['--input
   console.log = console.warn = () => {};
   const db = await import(${JSON.stringify(new URL('../server/db.js', import.meta.url).href)});
   process.stdout.write(JSON.stringify(await (async () => { ${code} })() ?? null));
-`], { env: { ...process.env, KUBEGLASS_HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }));
+`], { env: { ...process.env, KUBEATRIUM_HOME: dir }, stdio: ['ignore', 'pipe', 'pipe'] }));
 
 const OLD = {
   secret: 'old-secret',
@@ -49,27 +49,27 @@ test('data from before the database is moved in once', () => {
   assert.equal(readFileSync(path.join(dir, 'auth.json.bak'), 'utf8'), JSON.stringify(OLD));
   assert.equal(readFileSync(path.join(dir, 'audit.log.bak'), 'utf8'), LOG);
   assert.deepEqual([existsSync(path.join(dir, 'auth.json')), existsSync(path.join(dir, 'audit.log'))], [false, false]);
-  assert.equal(statSync(path.join(dir, 'kubeglass.db')).mode & 0o777, 0o600);
+  assert.equal(statSync(path.join(dir, 'kubeatrium.db')).mode & 0o777, 0o600);
   assert.deepEqual(start(dir, read), { state, audit }, 'the next start finds the same');
 });
 
 test('after stopping, the database file alone is a complete backup', () => {
   const dir = home('stopped', { 'auth.json': JSON.stringify(OLD), 'audit.log': LOG });
   start(dir, 'process.exitCode = 0; setImmediate(() => process.exit()); return null;');
-  assert.equal(existsSync(path.join(dir, 'kubeglass.db-wal')), false);
+  assert.equal(existsSync(path.join(dir, 'kubeatrium.db-wal')), false);
   const copy = home('restored');
-  copyFileSync(path.join(dir, 'kubeglass.db'), path.join(copy, 'kubeglass.db'));
+  copyFileSync(path.join(dir, 'kubeatrium.db'), path.join(copy, 'kubeatrium.db'));
   assert.deepEqual(start(copy, 'return [db.loadState().users.length, db.findAudit({ limit: 10 }).matching]'), [2, 2]);
 });
 
 // How often `text` occurs in the raw database files, whether SQLite still counts it as data or not.
-const traces = (dir, text) => ['kubeglass.db', 'kubeglass.db-wal'].map((f) => path.join(dir, f)).filter((f) => existsSync(f)).reduce((n, f) => n + readFileSync(f, 'latin1').split(text).length - 1, 0);
+const traces = (dir, text) => ['kubeatrium.db', 'kubeatrium.db-wal'].map((f) => path.join(dir, f)).filter((f) => existsSync(f)).reduce((n, f) => n + readFileSync(f, 'latin1').split(text).length - 1, 0);
 
 test('deleted users leave no traces in the files, also while running', () => {
   const dir = home('erase', { 'auth.json': JSON.stringify(OLD) });
   const counts = start(dir, `
     const { readFileSync, existsSync } = await import('node:fs');
-    const count = (text) => ['', '-wal'].map((s) => ${JSON.stringify(path.join(root, 'erase', 'kubeglass.db'))} + s).filter(existsSync).reduce((n, f) => n + readFileSync(f, 'latin1').split(text).length - 1, 0);
+    const count = (text) => ['', '-wal'].map((s) => ${JSON.stringify(path.join(root, 'erase', 'kubeatrium.db'))} + s).filter(existsSync).reduce((n, f) => n + readFileSync(f, 'latin1').split(text).length - 1, 0);
     const before = count('salt:hash2');
     const [admin] = db.loadState().users;
     db.saveUsers([{ ...admin, password: 'salt:new' }]);
@@ -80,7 +80,7 @@ test('deleted users leave no traces in the files, also while running', () => {
 test('traces left by the first database version are erased once', () => {
   const dir = home('upgrade', { 'auth.json': JSON.stringify(OLD) });
   start(dir, '');
-  const old = new DatabaseSync(path.join(dir, 'kubeglass.db'));
+  const old = new DatabaseSync(path.join(dir, 'kubeatrium.db'));
   old.exec("PRAGMA secure_delete = OFF; DROP TABLE configs; DELETE FROM users WHERE id = '2'; PRAGMA user_version = 1;");
   old.close();
   assert.ok(traces(dir, 'salt:hash2') > 0, 'the test needs traces to erase');
@@ -91,7 +91,7 @@ test('traces left by the first database version are erased once', () => {
 test('a database from before uploads gains them and keeps its data', () => {
   const dir = home('uploads', { 'auth.json': JSON.stringify(OLD), 'audit.log': LOG });
   start(dir, '');
-  const old = new DatabaseSync(path.join(dir, 'kubeglass.db'));
+  const old = new DatabaseSync(path.join(dir, 'kubeatrium.db'));
   old.exec('DROP TABLE configs; PRAGMA user_version = 2;');
   old.close();
   const read = 'return [db.loadState().users.length, db.findAudit({ limit: 10 }).matching, db.loadConfigs().map((c) => c.file)]';
@@ -137,4 +137,16 @@ test('the audit log is searched by words, action and time', () => {
     return { all: names({}), one: names({ limit: 1 }), last: names({ limit: 2, page: 2 }), beyond: [db.findAudit({ limit: 2, page: 9 }).page, ...names({ limit: 2, page: 9 })], kind: names({ terms: [['configmap/settings']] }), both: names({ terms: [['root'], ['uat']] }), either: names({ terms: [['nothing', 'prod']] }),
       literal: names({ terms: [['%_']] }), action: names({ action: 'delete' }), from: names({ from: ms(2) }), to: names({ to: ms(2) }) };`);
   assert.deepEqual(found, { all: [3, 'access', 'delete', 'edit'], one: [3, 'access'], last: [3, 'edit'], beyond: [2, 3, 'edit'], kind: [1, 'edit'], both: [2, 'access', 'edit'], either: [1, 'delete'], literal: [1, 'delete'], action: [1, 'delete'], from: [2, 'access', 'delete'], to: [1, 'edit'] });
+});
+
+test('data kept under the old name kubeglass is still used', () => {
+  const file = (dir) => execFileSync(process.execPath, ['--input-type=module', '-e', `
+    console.log = console.warn = () => {};
+    await import(${JSON.stringify(new URL('../server/db.js', import.meta.url).href)});
+  `], { env: { ...process.env, HOME: dir, KUBEATRIUM_HOME: '' } }) && ['.kubeatrium', '.kubeglass'].flatMap((d) => ['kubeatrium.db', 'kubeglass.db'].filter((f) => existsSync(path.join(dir, d, f))).map((f) => `${d}/${f}`));
+  assert.deepEqual(file(home('new')), ['.kubeatrium/kubeatrium.db']);
+  const old = home('old-name');
+  mkdirSync(path.join(old, '.kubeglass'));
+  copyFileSync(path.join(root, 'new', '.kubeatrium', 'kubeatrium.db'), path.join(old, '.kubeglass', 'kubeglass.db'));
+  assert.deepEqual(file(old), ['.kubeglass/kubeglass.db'], 'no second, empty database is created');
 });

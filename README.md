@@ -1,4 +1,4 @@
-# kubeglass
+# KubeAtrium
 
 A fast, local Kubernetes dashboard in your browser, in the spirit of Lens. It reads the kubeconfig you already have, so every cluster you can reach with `kubectl` shows up automatically. You don't need to memorize kubectl commands, but each screen shows the equivalent one (with a copy button) so you can learn them as you go.
 
@@ -32,7 +32,7 @@ yarn install
 yarn start
 ```
 
-kubeglass starts on port 7878, or the next free port if that one is busy, and opens your browser automatically. The first start opens a setup link where you create the administrator account.
+KubeAtrium starts on port 7878, or the next free port if that one is busy, and opens your browser automatically. The first start opens a setup link where you create the administrator account.
 
 ```
 yarn start --port 9000    # use this port
@@ -42,11 +42,11 @@ yarn dev                  # development mode with hot reload
 
 ## Several kubeconfig files
 
-kubeglass reads `$KUBECONFIG` (or `~/.kube/config`) and every other config file directly inside `~/.kube`. New and changed files are picked up when you sign in or reload the page; **Reload kubeconfig** on the Clusters page does it at once.
+KubeAtrium reads `$KUBECONFIG` (or `~/.kube/config`) and every other config file directly inside `~/.kube`. New and changed files are picked up when you sign in or reload the page; **Reload kubeconfig** on the Clusters page does it at once.
 
-Administrators can also **upload** config files in the **Admin panel**, under **Clusters**, which lists the uploaded files and the clusters in each. An uploaded file is stored in kubeglass's own database with its credentials, never shown again, and used just like the others; its clusters are called `name [uploaded/file]`. Removing it also removes its clusters' access rules. Because an uploaded file is used with the rights of the machine running kubeglass, it may not point to other files (`kubectl config view --flatten --raw` puts everything inside) or run commands, except `aws eks get-token` and `gke-gcloud-auth-plugin`, which must be installed on that machine. Files that need more can go in `~/.kube` there.
+Administrators can also **upload** config files in the **Admin panel**, under **Clusters**, which lists the uploaded files and the clusters in each. An uploaded file is stored in KubeAtrium's own database with its credentials, never shown again, and used just like the others; its clusters are called `name [uploaded/file]`. Removing it also removes its clusters' access rules. Because an uploaded file is used with the rights of the machine running KubeAtrium, it may not point to other files (`kubectl config view --flatten --raw` puts everything inside) or run commands, except `aws eks get-token` and `gke-gcloud-auth-plugin`, which must be installed on that machine. Files that need more can go in `~/.kube` there.
 
-In the **Admin panel**, under **Clusters**, administrators can rename, hide or rearrange clusters. The order applies to everyone, wherever clusters are listed. A new name only changes what kubeglass shows; access rules, kubectl commands and the kubeconfig file keep the original. Hiding a cluster hides it from everyone and blocks access through kubeglass, but changes neither the cluster nor the kubeconfig file. Show it again from the same place.
+In the **Admin panel**, under **Clusters**, administrators can rename, hide or rearrange clusters. The order applies to everyone, wherever clusters are listed. A new name only changes what KubeAtrium shows; access rules, kubectl commands and the kubeconfig file keep the original. Hiding a cluster hides it from everyone and blocks access through KubeAtrium, but changes neither the cluster nor the kubeconfig file. Show it again from the same place.
 
 A file that `kubectl` would refuse, for example because of a YAML mistake or a wrong `apiVersion`, is skipped here too. Administrators are told which file and why, and all other clusters keep working. When `$KUBECONFIG` lists several files, one broken file means that none of them is used, as in `kubectl`.
 
@@ -54,7 +54,7 @@ Files are kept apart, not merged, because clusters often share names such as `ku
 
 ## Resource usage
 
-CPU and memory numbers come from the Kubernetes metrics API, the same source as `kubectl top`. That API is served by [metrics-server](https://github.com/kubernetes-sigs/metrics-server), which many clusters (including EKS) don't install by default. Without it, kubeglass says so and everything else keeps working.
+CPU and memory numbers come from the Kubernetes metrics API, the same source as `kubectl top`. That API is served by [metrics-server](https://github.com/kubernetes-sigs/metrics-server), which many clusters (including EKS) don't install by default. Without it, KubeAtrium says so and everything else keeps working.
 
 To install it:
 
@@ -66,7 +66,7 @@ aws eks create-addon --cluster-name <name> --addon-name metrics-server
 kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
 ```
 
-kubeglass samples metrics every 15 seconds and keeps 15 minutes of history in memory for the trend lines. Sampling starts when you open a cluster and stops after 5 minutes without anyone viewing it. History resets when kubeglass restarts.
+KubeAtrium samples metrics every 15 seconds and keeps 15 minutes of history in memory for the trend lines. Sampling starts when you open a cluster and stops after 5 minutes without anyone viewing it. History resets when KubeAtrium restarts.
 
 ## Users and access
 
@@ -91,19 +91,19 @@ Everyone else starts with nothing and gets access through rules, which administr
 - Changes apply to the next request, and end logs, shells and port forwards the user may no longer use.
 - **Shell** also exposes secrets mounted in the pod.
 - **Edit** on anything that runs pods is powerful: its user can run any container in the namespace and read its secrets. Unless the cluster enforces [Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-admission/), such a pod can also take over the node it runs on.
-- kubeglass always talks to the cluster with *your* kubeconfig. Its rules limit what people do through kubeglass, not what they can do with their own `kubectl`.
+- KubeAtrium always talks to the cluster with *your* kubeconfig. Its rules limit what people do through KubeAtrium, not what they can do with their own `kubectl`.
 
-The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell, sign-outs and single wrong passwords are not recorded. Search it by words, action and date. kubeglass never deletes entries, but anyone who can write to its database can change them.
+The **Audit log** page, for administrators, lists who changed a resource, opened a shell or port forward, read secret values, signed in, or changed users, access rules and clusters, when, and whether it worked. Commands typed in a shell, sign-outs and single wrong passwords are not recorded. Search it by words, action and date. KubeAtrium never deletes entries, but anyone who can write to its database can change them.
 
-Users, access rules, cluster names and the audit log are stored in a SQLite database, `~/.kubeglass/kubeglass.db` (or in `$KUBEGLASS_HOME`), with passwords hashed by scrypt. It also holds the key that signs sessions, so keep it private. To back it up, stop kubeglass and copy `kubeglass.db`, together with `kubeglass.db-wal` if that is still there after a crash: it then holds the latest changes. Only one kubeglass can use it at a time.
+Users, access rules, cluster names and the audit log are stored in a SQLite database, `~/.kubeatrium/kubeatrium.db` (or in `$KUBEATRIUM_HOME`), with passwords hashed by scrypt. It also holds the key that signs sessions, so keep it private. To back it up, stop KubeAtrium and copy `kubeatrium.db`, together with `kubeatrium.db-wal` if that is still there after a crash: it then holds the latest changes. Only one KubeAtrium can use it at a time.
 
 Older versions kept this in `auth.json` and `audit.log`. They are moved into the database on the first start and kept as `.bak` files, which you can delete once everything works.
 
-If every administrator is locked out, stop kubeglass, delete `kubeglass.db` and any files whose names start with `kubeglass.db-`, and start it again. This removes all users, rules and the audit log.
+If every administrator is locked out, stop KubeAtrium, delete `kubeatrium.db` and any files whose names start with `kubeatrium.db-`, and start it again. This removes all users, rules and the audit log.
 
 ### Sharing it through Apache
 
-To share kubeglass, run it on one machine with Apache 2.4.47 or newer in front. Apache serves the pages and passes the rest to kubeglass, at whatever name or IP the server has. Run `yarn build`, copy the contents of `dist/` to `/var/www/html/k8s/`, and keep kubeglass running with `node bin/kubeglass.js --no-open --port 7878`. With the modules `proxy`, `proxy_http` and `headers` enabled, this serves it at `/k8s`:
+To share KubeAtrium, run it on one machine with Apache 2.4.47 or newer in front. Apache serves the pages and passes the rest to KubeAtrium, at whatever name or IP the server has. Run `yarn build`, copy the contents of `dist/` to `/var/www/html/k8s/`, and keep KubeAtrium running with `node bin/kubeatrium.js --no-open --port 7878`. With the modules `proxy`, `proxy_http` and `headers` enabled, this serves it at `/k8s`:
 
 ```apache
 ProxyPass /k8s/ws/  http://127.0.0.1:7878/ws/  upgrade=websocket timeout=43200
@@ -117,7 +117,7 @@ ProxyPassReverseCookiePath / /k8s/
 </Directory>
 ```
 
-Leave `ProxyPreserveHost` off. Another proxy must send `Host: localhost` and the address people opened in `X-Forwarded-Host`. Use HTTPS unless everyone is on a network you trust: over plain HTTP, passwords and secrets can be read on the way. Port forwards open on the machine running kubeglass, so remote users can't reach them.
+Leave `ProxyPreserveHost` off. Another proxy must send `Host: localhost` and the address people opened in `X-Forwarded-Host`. Use HTTPS unless everyone is on a network you trust: over plain HTTP, passwords and secrets can be read on the way. Port forwards open on the machine running KubeAtrium, so remote users can't reach them.
 
 ## Security
 
@@ -125,10 +125,10 @@ Leave `ProxyPreserveHost` off. Another proxy must send `Host: localhost` and the
 - Signing in sets a JWT in an HttpOnly, SameSite=Strict cookie that lasts 12 hours. It only identifies the user; access rules are checked on the server for every request.
 - Signing out ends the session on the server, along with its logs and shells, so a copy of the cookie stops working. Changing a password signs out that user's other sessions.
 - Five wrong passwords lock a username for a minute. Behind a proxy, the lock applies per caller address, which the proxy must append to `X-Forwarded-For`; Apache does. Without that header everyone counts as one caller.
-- Port forwards open at `127.0.0.1` while kubeglass runs at `localhost`, because browsers send cookies to every port of a host. Don't open a forward at the same host name as kubeglass.
-- Other pages cannot show kubeglass in a frame.
+- Port forwards open at `127.0.0.1` while KubeAtrium runs at `localhost`, because browsers send cookies to every port of a host. Don't open a forward at the same host name as KubeAtrium.
+- Other pages cannot show KubeAtrium in a frame.
 - Cross-origin writes and WebSocket connections are rejected.
-- Your kubeconfig and credentials never leave your machine. kubeglass talks directly to your API servers using the official `@kubernetes/client-node`.
+- Your kubeconfig and credentials never leave your machine. KubeAtrium talks directly to your API servers using the official `@kubernetes/client-node`.
 
 ## Development
 
@@ -143,7 +143,7 @@ Layout:
 
 | Path | What |
 | --- | --- |
-| `bin/kubeglass.js` | CLI entry: args, start server, open browser |
+| `bin/kubeatrium.js` | CLI entry: args, start server, open browser |
 | `server/index.js` | Express API, permission checks, WebSocket routing |
 | `server/auth.js` | users, passwords and JWT sessions |
 | `server/overview.js` | the Overview page's numbers, from full lists |
@@ -171,3 +171,9 @@ Layout:
 ## Maintainer
 
 Maintained by [Jimut Kumar Sahoo](https://github.com/java-c-ier).
+
+## License and credits
+
+KubeAtrium is licensed under the [Apache License 2.0](LICENSE).
+
+It is based on [kubeglass](https://github.com/Seetaramayya/kubeglass) by Seeta Ramayya Vadali, used under the same license, and has been changed substantially since: sign-in and access rules, the admin panel, the audit log, YAML editing, config uploads and more were added, and many of the original files were modified.

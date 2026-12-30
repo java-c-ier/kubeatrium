@@ -1,9 +1,9 @@
 // Puts what Kubernetes, the network and sign-in tools report into plain words. Anything not recognised as technical, such as
-// kubeglass's own messages, is returned as it is. The original stays in the browser's console and the audit log.
+// KubeAtrium's own messages, is returned as it is. The original stays in the browser's console and the audit log.
 
 const VERBS = { get: 'see', list: 'see', watch: 'see', create: 'create', update: 'change', patch: 'change', delete: 'delete' };
 const REACH = "Can't reach the cluster. Check your network or VPN, and that the cluster is running.";
-export const NOT_RUNNING = "kubeglass isn't responding. Check that it's still running.";
+export const NOT_RUNNING = "KubeAtrium isn't responding. Check that it's still running.";
 
 // "spec.template.spec.containers[0].image" -> "image"
 const fieldOf = (path) => path.replace(/^.*\[([^\]\d][^\]]*)\]$/, '$1').replace(/\[[^\]]*\]/g, '').split('.').at(-1);
@@ -65,12 +65,12 @@ const RULES = [
   [/executable file not found in \$PATH|"sh": .*no such file/, () => "This container has no shell, so one can't be opened."],
 
   // Reaching the cluster and signing in to it
-  [/ExpiredToken|InvalidClientTokenId|(?:SSO|token|session)\b.*\b(?:expired|refresh failed|invalid)|aws sso login/i, () => 'Your AWS sign-in has expired. Run "aws sso login" on the computer running kubeglass, then try again.'],
+  [/ExpiredToken|InvalidClientTokenId|(?:SSO|token|session)\b.*\b(?:expired|refresh failed|invalid)|aws sso login/i, () => 'Your AWS sign-in has expired. Run "aws sso login" on the computer running KubeAtrium, then try again.'],
   [/CERT_HAS_EXPIRED|certificate has expired/i, () => "The cluster's security certificate has expired. Whoever manages the cluster has to renew it."],
   [/self.signed certificate|unable to verify|unable to get (?:local )?issuer|UNABLE_TO_|ALTNAME/i, () => "The cluster's security certificate isn't trusted. Check that its config file is the right one."],
   [/ENOTFOUND|no such host|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|other side closed|fetch failed/i, () => REACH],
   [/ETIMEDOUT|timed? ?out|timeout|context deadline exceeded/i, () => 'The cluster took too long to answer. Check your network or VPN, then try again.'],
-  [/ENOENT|executable file not found|\bspawn\b/i, () => "The sign-in program this cluster needs, such as aws, isn't installed on the computer running kubeglass."],
+  [/ENOENT|executable file not found|\bspawn\b/i, () => "The sign-in program this cluster needs, such as aws, isn't installed on the computer running KubeAtrium."],
 
   // Technical, but not known
   [/^.*? is invalid: (.*)/s, () => "The cluster didn't accept these settings. Check what you changed."],
@@ -82,7 +82,7 @@ export function plain(message) {
   for (const [pattern, say] of RULES) {
     const match = text.match(pattern);
     if (!match) continue;
-    console.warn('kubeglass:', text); // for whoever has to look into it
+    console.warn('KubeAtrium:', text); // for whoever has to look into it
     return say(match);
   }
   return text;

@@ -362,7 +362,7 @@ export default function App({ user, theme, onSession }) {
     const name = shortContext(id);
     if (hidden && !(await confirm({
       title: `Hide ${name}`,
-      message: 'Nobody can open this cluster in kubeglass until an administrator shows it again, and open shells, logs and port forwards to it end. The cluster itself and your kubeconfig file are not changed.',
+      message: 'Nobody can open this cluster in KubeAtrium until an administrator shows it again, and open shells, logs and port forwards to it end. The cluster itself and your kubeconfig file are not changed.',
       actionLabel: 'Hide cluster',
       danger: true,
     }))) return;

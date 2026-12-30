@@ -16,20 +16,20 @@ export default function AuthGate() {
   const theme = useTheme();
   const { data, error, refresh } = usePoll(() => api('/auth/state'), [], { interval: STATE_POLL_MS });
   useEffect(() => {
-    window.addEventListener('kubeglass:unauthorized', refresh);
-    return () => window.removeEventListener('kubeglass:unauthorized', refresh);
+    window.addEventListener('kubeatrium:unauthorized', refresh);
+    return () => window.removeEventListener('kubeatrium:unauthorized', refresh);
   }, [refresh]);
 
   // Before anything below renders a cluster name.
   setClusterNames(data?.clusterNames || {});
 
-  if (!data) return error ? <div className="auth"><ErrorBox error={{ message: 'kubeglass is not responding. Check that it is still running.' }} /></div> : null;
+  if (!data) return error ? <div className="auth"><ErrorBox error={{ message: 'KubeAtrium is not responding. Check that it is still running.' }} /></div> : null;
   if (data.user) return <App key={data.user.id} user={data.user} theme={theme} onSession={refresh} />;
   if (!data.setupRequired) return <Credentials title="Sign in" action="Sign in" onSubmit={(body) => api('/auth/login', { method: 'POST', body })} onDone={({ user }) => { toast(`Signed in as ${user.username}`); forgetPage(); refresh(); }} />;
   if (!setupToken) {
     return (
       <AuthCard title="Finish setup">
-        <p className="muted">Open the setup link printed in the terminal where kubeglass is running to create the administrator account.</p>
+        <p className="muted">Open the setup link printed in the terminal where KubeAtrium is running to create the administrator account.</p>
       </AuthCard>
     );
   }
@@ -53,7 +53,7 @@ function AuthCard({ title, children }) {
   return (
     <main className="auth">
       <div className="card auth-card">
-        <div className="brand"><span className="brand-mark" /> kubeglass</div>
+        <div className="brand"><span className="brand-mark" /> KubeAtrium</div>
         <h1>{title}</h1>
         {children}
       </div>

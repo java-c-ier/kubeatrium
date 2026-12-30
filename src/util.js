@@ -81,7 +81,7 @@ function quote(s) {
   return /^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
 
-// Where the browser opens a port forward. Cookies are shared by every port of a host, so using kubeglass's own host name
+// Where the browser opens a port forward. Cookies are shared by every port of a host, so using KubeAtrium's own host name
 // would hand the session to whatever runs in the pod.
 export const forwardHost = (port) => `${location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1'}:${port}`;
 
@@ -96,7 +96,7 @@ export function decodeBase64(value) {
 
 export function storage(key, fallback) {
   try {
-    const v = localStorage.getItem(`kubeglass.${key}`);
+    const v = localStorage.getItem(`kubeatrium.${key}`) ?? localStorage.getItem(`kubeglass.${key}`); // saved under the app's old name
     return v === null ? fallback : JSON.parse(v);
   } catch {
     return fallback;
@@ -105,7 +105,7 @@ export function storage(key, fallback) {
 
 export function store(key, value) {
   try {
-    localStorage.setItem(`kubeglass.${key}`, JSON.stringify(value));
+    localStorage.setItem(`kubeatrium.${key}`, JSON.stringify(value));
   } catch {
     // storage unavailable (private mode); preferences just won't persist
   }

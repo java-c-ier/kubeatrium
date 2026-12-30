@@ -5,9 +5,9 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { startFakeCluster } from './fake-cluster.js';
 
-const home = mkdtempSync(path.join(tmpdir(), 'kubeglass-upload-'));
+const home = mkdtempSync(path.join(tmpdir(), 'kubeatrium-upload-'));
 process.env.HOME = home;
-process.env.KUBEGLASS_HOME = path.join(home, 'data');
+process.env.KUBEATRIUM_HOME = path.join(home, 'data');
 process.env.KUBECONFIG = path.join(home, 'main');
 
 const PASSWORD = 'correct horse';
@@ -72,7 +72,7 @@ test('removing a file removes its clusters, rules, names and every trace of its 
   assert.equal((await call(admin, 'PUT', `/users/${memberId}`, { grants })).status, 200);
   assert.deepEqual(await names(member), ['staging', ID]);
   await call(admin, 'PUT', '/clusters', { context: ID, name: 'My UAT' });
-  const traces = () => ['', '-wal'].map((s) => path.join(home, 'data', `kubeglass.db${s}`)).filter(existsSync).filter((f) => readFileSync(f, 'latin1').includes('"kind":"Config"')).length;
+  const traces = () => ['', '-wal'].map((s) => path.join(home, 'data', `kubeatrium.db${s}`)).filter(existsSync).filter((f) => readFileSync(f, 'latin1').includes('"kind":"Config"')).length;
   assert.ok(traces() > 0);
   assert.equal((await call(admin, 'DELETE', '/configs/uat.yaml')).status, 200);
   assert.equal(traces(), 0);

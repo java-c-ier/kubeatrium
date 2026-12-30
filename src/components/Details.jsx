@@ -489,7 +489,7 @@ function KubectlCheatsheet({ context, kind, item, obj }) {
   if (kind === 'secrets') cmds.push(['Decode a key', `${kubectl(context, 'get', 'secret', item.name, ns, "-o jsonpath='{.data.KEY}'")} | base64 -d`]);
   return (
     <div className="cheatsheet">
-      <p className="muted small">Copy-paste equivalents. Use them in your own terminal; kubeglass does not run them.</p>
+      <p className="muted small">Copy-paste equivalents. Use them in your own terminal; KubeAtrium does not run them.</p>
       {cmds.map(([label, cmd]) => <KubectlHint key={label} label={label} command={cmd} />)}
     </div>
   );

@@ -9,7 +9,7 @@ export function record(entry) {
   try {
     addAudit({ at: new Date().toISOString(), ...entry });
   } catch (err) {
-    console.error('kubeglass: could not write the audit log:', err.message, entry);
+    console.error('KubeAtrium: could not write the audit log:', err.message, entry);
   }
 }
 

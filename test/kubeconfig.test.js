@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { startFakeCluster } from './fake-cluster.js';
 import { contextInitials, isProd, kubectl, namesBesideFile, setClusterNames, shortContext } from '../src/util.js';
 
-const home = mkdtempSync(path.join(tmpdir(), 'kubeglass-home-'));
+const home = mkdtempSync(path.join(tmpdir(), 'kubeatrium-home-'));
 const kubeDir = path.join(home, '.kube');
 process.env.HOME = home;
 process.env.KUBECONFIG = path.join(kubeDir, 'config'); // the main file is also in the folder: must not show twice

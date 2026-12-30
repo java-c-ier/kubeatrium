@@ -34,7 +34,7 @@ function saveClusters(clusterNames, hiddenClusters) {
   state = { ...state, clusterNames, hiddenClusters };
 }
 
-// Names given to clusters in kubeglass, by context id. Rules and kubectl commands keep using the id.
+// Names given to clusters in KubeAtrium, by context id. Rules and kubectl commands keep using the id.
 export const getClusterNames = () => state.clusterNames;
 
 export function setClusterName(id, name, otherIds) {

@@ -12,14 +12,14 @@ import { KINDS } from '../shared/kinds.js';
 import { actionsFor } from '../shared/permissions.js';
 import { startFakeCluster } from './fake-cluster.js';
 
-const dir = mkdtempSync(path.join(tmpdir(), 'kubeglass-'));
-process.env.KUBEGLASS_HOME = path.join(dir, 'home');
+const dir = mkdtempSync(path.join(tmpdir(), 'kubeatrium-'));
+process.env.KUBEATRIUM_HOME = path.join(dir, 'home');
 process.env.KUBECONFIG = path.join(dir, 'kubeconfig');
 process.env.HOME = dir; // keeps the real ~/.kube out of the tests
 
 let cluster, app, admin, dev, devId;
 const PASSWORD = 'correct horse';
-const dbFile = () => path.join(process.env.KUBEGLASS_HOME, 'kubeglass.db');
+const dbFile = () => path.join(process.env.KUBEATRIUM_HOME, 'kubeatrium.db');
 const query = (sql) => {
   const db = new DatabaseSync(dbFile(), { readOnly: true });
   try {
@@ -67,8 +67,8 @@ test('first administrator needs the setup link, and it works once', async () => 
 });
 
 test('API needs a valid token', async () => {
-  const forged = `kubeglass_session=${jwt.sign({ v: 1 }, 'guess', { subject: 'x' })}`;
-  const none = `kubeglass_session=${jwt.sign({ v: 1 }, '', { subject: 'x', algorithm: 'none' })}`;
+  const forged = `kubeatrium_session=${jwt.sign({ v: 1 }, 'guess', { subject: 'x' })}`;
+  const none = `kubeatrium_session=${jwt.sign({ v: 1 }, '', { subject: 'x', algorithm: 'none' })}`;
   for (const cookie of [null, forged, none]) assert.equal((await call(cookie, 'GET', '/contexts')).status, 401);
   assert.equal((await call(admin, 'POST', '/contexts/reload', {}, { origin: 'http://evil.example' })).status, 403);
 });
@@ -146,7 +146,7 @@ test('lists leave out what tables do not show, details keep it', async () => {
   assert.ok((await get('pods/team-a/web-1')).spec.containers[0].image);
 });
 
-test('a proxy can share kubeglass at any address, but other sites are refused', async () => {
+test('a proxy can share KubeAtrium at any address, but other sites are refused', async () => {
   const signInAt = (headers) => new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port: new URL(app.url).port, path: '/api/auth/login', method: 'POST', headers: { host: '127.0.0.1', 'content-type': 'application/json', ...headers } }, (res) => resolve([res.resume().statusCode, String(res.headers['set-cookie'])]));
     req.on('error', reject).end(JSON.stringify({ username: 'root', password: PASSWORD }));
@@ -565,7 +565,7 @@ test('signing out ends the session itself, with its streams', async () => {
   const secret = query("SELECT value FROM settings WHERE key = 'secret'")[0].value;
   assert.equal(query('SELECT * FROM ended_sessions').length, 1);
   const { sub, v } = jwt.decode(other.split('=')[1]);
-  const mint = (options) => `kubeglass_session=${jwt.sign({ v }, secret, { subject: sub, ...options })}`;
+  const mint = (options) => `kubeatrium_session=${jwt.sign({ v }, secret, { subject: sub, ...options })}`;
   assert.equal((await call(mint({ expiresIn: 60 }), 'GET', '/contexts')).status, 401, 'tokens that cannot be ended are refused');
   const short = await openLogs(mint({ expiresIn: 2, jwtid: 'short' }));
   await once(short, 'close'); // an open stream does not outlive its session

@@ -12,7 +12,7 @@ import { Modal } from './Dialogs.jsx';
 import ErrorBox from './ErrorBox.jsx';
 import Field from './Field.jsx';
 
-// Admin panel tab: every cluster found in the kubeconfig files, whether kubeglass offers it, and the uploaded files.
+// Admin panel tab: every cluster found in the kubeconfig files, whether KubeAtrium offers it, and the uploaded files.
 export default function Clusters({ confirm, onHide, onRenamed, onOrdered, onConfigsChanged }) {
   const [renaming, setRenaming] = useState(null);
   const { data, error, refresh } = usePoll(() => api('/clusters'), [], { interval: 60000 });
@@ -52,7 +52,7 @@ export default function Clusters({ confirm, onHide, onRenamed, onOrdered, onConf
       <ErrorBox error={error} />
       <div className="table-wrap">
         <table className="table">
-          <thead><tr><th>Cluster</th><th>Server</th><th>File</th><th>In kubeglass</th><th className="actions-col" /></tr></thead>
+          <thead><tr><th>Cluster</th><th>Server</th><th>File</th><th>In KubeAtrium</th><th className="actions-col" /></tr></thead>
           <tbody ref={sortable.body} onPointerDown={sortable.onPointerDown}>
             {clusters.map((c) => ({ ...c, ...namesBesideFile(c.name, c.file) })).map((c) => (
               <tr key={c.name} className={c.hidden ? 'inactive' : ''}>
@@ -111,7 +111,7 @@ function Rename({ id, onClose, onRenamed }) {
   );
   return (
     <Modal title="Rename cluster" onClose={onClose}>
-      <p className="muted">Changes the name shown in kubeglass, for everyone. Your kubeconfig file, access rules and kubectl commands keep the original.</p>
+      <p className="muted">Changes the name shown in KubeAtrium, for everyone. Your kubeconfig file, access rules and kubectl commands keep the original.</p>
       <form onSubmit={submit}>
         <Field label="Name (leave empty for the original)" autoFocus autoComplete="off" maxLength={60} placeholder={id} value={name} onChange={(e) => setName(e.target.value)} />
         <div className="modal-actions">

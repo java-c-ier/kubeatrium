@@ -11,13 +11,13 @@ import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 const KUBE_DIR = path.join(homedir(), '.kube');
 const MAX_CONFIG_BYTES = 1024 * 1024;
 
-let uploads = []; // files uploaded in kubeglass: { file, content, uploadedBy, at }
+let uploads = []; // files uploaded in KubeAtrium: { file, content, uploadedBy, at }
 let fingerprint = '';
 let problems = []; // config files that were skipped: { file, path, problem }
 let contexts = loadContexts(); // Map: context id -> { kc, name, file, uploaded, current }
 const clients = new Map();
 let order = []; // context ids in the order an administrator chose
-let hidden = new Set(); // context ids an administrator hid from kubeglass
+let hidden = new Set(); // context ids an administrator hid from KubeAtrium
 
 // Contexts from the main kubeconfig ($KUBECONFIG or ~/.kube/config), from every other config file in ~/.kube and from uploaded files.
 // Files are never merged: two of them often use the same names for different clusters, and one would hide the other.
@@ -114,7 +114,7 @@ function readConfig(file, isMain) {
     if (!isMain && !/(?:^|[\s{,])"?(?:clusters|contexts)"?\s*:/m.test(text)) return undefined;
     const problem = err.code ? 'It cannot be opened.' : err.plain ? err.message : 'Something in it is missing or misspelled.';
     problems.push({ file: path.basename(file), path: tilde(file), problem });
-    console.warn(`kubeglass: skipped ${tilde(file)}. ${problem}`);
+    console.warn(`KubeAtrium: skipped ${tilde(file)}. ${problem}`);
     return undefined;
   }
 }
@@ -161,8 +161,8 @@ export function allContexts() {
 // A KubeConfig bound to one context. Each context gets its own instance so concurrent requests never race on setCurrentContext.
 export function configFor(context) {
   const source = contexts.get(context);
-  if (!source) throw httpError(404, "This cluster isn't in kubeglass any more.");
-  if (hidden.has(context)) throw httpError(404, 'This cluster is hidden in kubeglass. An administrator can show it again.');
+  if (!source) throw httpError(404, "This cluster isn't in KubeAtrium any more.");
+  if (hidden.has(context)) throw httpError(404, 'This cluster is hidden in KubeAtrium. An administrator can show it again.');
   let entry = clients.get(context);
   if (!entry) {
     const { clusters, users, contexts: all } = source.kc;
@@ -322,7 +322,7 @@ export async function editResource(context, key, namespace, name, patch, { origi
       const { resourceVersion } = live.metadata;
       return await rawRequest(context, 'PATCH', key, namespace, name, {
         patch: { ...change, metadata: { ...change.metadata, resourceVersion } },
-        query: { fieldValidation: 'Strict', fieldManager: 'kubeglass' }, // a misspelled field is an error instead of being ignored
+        query: { fieldValidation: 'Strict', fieldManager: 'kubeatrium' }, // a misspelled field is an error instead of being ignored
       });
     } catch (err) {
       if (err.status !== 409 || attempt === EDIT_TRIES) throw err;

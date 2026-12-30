@@ -5,7 +5,7 @@ const SHOW_MS = { ok: 5000, error: 8000 };
 
 // Reports the outcome of something the user did. Callable from anywhere, also before sign-in.
 export function toast(text, type = 'ok') {
-  window.dispatchEvent(new CustomEvent('kubeglass:toast', { detail: { text, type } }));
+  window.dispatchEvent(new CustomEvent('kubeatrium:toast', { detail: { text, type } }));
 }
 
 // Browsers only offer navigator.clipboard over HTTPS and on localhost. This older way also works over plain HTTP.
@@ -42,8 +42,8 @@ export function Toasts() {
       setToasts((t) => [...t, { id, ...detail }]);
       setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), SHOW_MS[detail.type]);
     };
-    window.addEventListener('kubeglass:toast', onToast);
-    return () => window.removeEventListener('kubeglass:toast', onToast);
+    window.addEventListener('kubeatrium:toast', onToast);
+    return () => window.removeEventListener('kubeatrium:toast', onToast);
   }, []);
   return (
     <div className="toasts" role="status">

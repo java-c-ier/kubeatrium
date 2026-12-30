@@ -37,8 +37,8 @@ const CASES = [
   ['container "app" in pod "web-1" is waiting to start: trying and failing to pull image', "The container hasn't started, because its image can't be downloaded."],
   ['connect ECONNREFUSED 10.0.0.1:6443', "Can't reach the cluster. Check your network or VPN, and that the cluster is running."],
   ['The operation was aborted due to timeout', 'The cluster took too long to answer. Check your network or VPN, then try again.'],
-  ['Error when retrieving token from sso: Token has expired and refresh failed', 'Your AWS sign-in has expired. Run "aws sso login" on the computer running kubeglass, then try again.'],
-  ['spawn aws ENOENT', "The sign-in program this cluster needs, such as aws, isn't installed on the computer running kubeglass."],
+  ['Error when retrieving token from sso: Token has expired and refresh failed', 'Your AWS sign-in has expired. Run "aws sso login" on the computer running KubeAtrium, then try again.'],
+  ['spawn aws ENOENT', "The sign-in program this cluster needs, such as aws, isn't installed on the computer running KubeAtrium."],
   ['Unauthorized', "The cluster didn't accept the sign-in details in its config file. They may have expired."],
   ['Widget "x" is invalid: spec.foo: SomethingNew: odd reason', "The cluster didn't accept these settings. Check what you changed."],
   ['HTTP-Code: 500 Message: Unknown Body: undefined Headers: {}', "The cluster couldn't do this. Try again in a moment."],
@@ -49,9 +49,9 @@ test('technical errors are put into plain words', () => {
   for (const [, to] of CASES) assert.doesNotMatch(to, /spec\.|Forbidden|RBAC|Invalid value|HTTP|\[\d/, to);
 });
 
-test("kubeglass's own messages are left as they are", () => {
+test("KubeAtrium's own messages are left as they are", () => {
   for (const text of ['Wrong username or password', 'Too many attempts. Try again in a minute.', "You don't have access to delete Pods in team-a. Ask an administrator.", 'At least one active administrator is required', 'uat.yaml is already uploaded',
-    'User "u" signs in by running a command that uploaded files may not run. Only "aws eks get-token" and "gke-gcloud-auth-plugin" are allowed. If you trust this file, put it in ~/.kube on the machine running kubeglass.', 'metrics-server is not installed or not ready in this cluster', 'Nothing was changed, so there is nothing to save.', '']) {
+    'User "u" signs in by running a command that uploaded files may not run. Only "aws eks get-token" and "gke-gcloud-auth-plugin" are allowed. If you trust this file, put it in ~/.kube on the machine running KubeAtrium.', 'metrics-server is not installed or not ready in this cluster', 'Nothing was changed, so there is nothing to save.', '']) {
     assert.equal(plain(text), text);
   }
 });

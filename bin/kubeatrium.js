@@ -6,9 +6,9 @@ import open from 'open';
 import { startServer } from '../server/index.js';
 
 const DEFAULT_PORT = 7878;
-const HELP = `kubeglass - a local Kubernetes dashboard
+const HELP = `KubeAtrium - a local Kubernetes dashboard
 
-Usage: kubeglass [options]
+Usage: kubeatrium [options]
 
 Options:
   --port <n>    Port to use (default ${DEFAULT_PORT}, or the next free one if that is busy)
@@ -17,7 +17,7 @@ Options:
   -h, --help    Show this help
 
 Reads your kubeconfig from $KUBECONFIG or ~/.kube/config.
-Users and access rules are stored in $KUBEGLASS_HOME or ~/.kubeglass.`;
+Users and access rules are stored in $KUBEATRIUM_HOME or ~/.kubeatrium.`;
 
 const args = process.argv.slice(2);
 if (args.includes('-h') || args.includes('--help')) {
@@ -31,7 +31,7 @@ const dev = args.includes('--dev');
 
 // `yarn dev` restarts this process on every server change, always from the same parent. The marker, named after that parent,
 // keeps each restart from opening another tab. Ctrl+C removes it.
-const marker = path.join(tmpdir(), `kubeglass-dev-${process.ppid}`);
+const marker = path.join(tmpdir(), `kubeatrium-dev-${process.ppid}`);
 function isRestart() {
   if (!dev) return false;
   try {
@@ -43,7 +43,7 @@ function isRestart() {
 }
 
 const app = await startServer({ port, exactPort: portArg >= 0, dev });
-console.log(`\n  kubeglass is running at ${app.url}`);
+console.log(`\n  KubeAtrium is running at ${app.url}`);
 if (app.setupRequired) console.log(`  Open this link to create the administrator account: ${app.openUrl}\n  Behind a reverse proxy, put the part from # after your own address.`);
 console.log();
 console.log('  Press Ctrl+C to stop.\n');
@@ -54,7 +54,7 @@ const shutdown = () => {
   process.exit(0);
 };
 // A single broken stream (pod gone, network blip) must not take down the whole UI.
-process.on('uncaughtException', (err) => console.error('kubeglass: unexpected error:', err));
+process.on('uncaughtException', (err) => console.error('KubeAtrium: unexpected error:', err));
 process.on('SIGINT', () => {
   if (dev) rmSync(marker, { force: true });
   shutdown();

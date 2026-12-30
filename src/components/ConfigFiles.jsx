@@ -52,7 +52,7 @@ export default function ConfigFiles({ confirm, onChanged }) {
   const remove = async (f) => {
     if (!(await confirm({
       title: `Remove ${f.file}?`,
-      message: `${countOf(f.clusters.length, 'cluster')} will disappear from kubeglass for everyone, along with their access rules. Open shells, logs and port forwards to them end. The clusters themselves are not changed.`,
+      message: `${countOf(f.clusters.length, 'cluster')} will disappear from KubeAtrium for everyone, along with their access rules. Open shells, logs and port forwards to them end. The clusters themselves are not changed.`,
       actionLabel: 'Remove file',
       danger: true,
     }))) return;
@@ -76,7 +76,7 @@ export default function ConfigFiles({ confirm, onChanged }) {
       <header>
         <div>
           <h3>Uploaded config files</h3>
-          <p className="muted small">kubeglass connects to every cluster in these files. Click the button or drop files here.</p>
+          <p className="muted small">KubeAtrium connects to every cluster in these files. Click the button or drop files here.</p>
         </div>
         <input ref={picker} type="file" multiple hidden onChange={(e) => { const files = [...e.target.files]; e.target.value = ''; upload(files); }} />
         <button className="btn btn-primary" disabled={busy} onClick={() => picker.current.click()}><Upload size={14} /> {busy ? 'Uploading…' : 'Upload config file'}</button>

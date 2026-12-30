@@ -55,7 +55,7 @@ function pick(what, from, keys) {
   for (const k of set) if (k !== 'exec' && !['string', 'boolean'].includes(typeof from[k])) throw bad(`${what} has an invalid "${k}"`);
   return Object.fromEntries(set.map((k) => [k, from[k]]));
 }
-const ON_SERVER = 'If you trust this file, put it in ~/.kube on the machine running kubeglass.';
+const ON_SERVER = 'If you trust this file, put it in ~/.kube on the machine running KubeAtrium.';
 
 function readCluster(name, cluster) {
   const kept = pick(`Cluster "${name}"`, cluster, CLUSTER_KEYS);

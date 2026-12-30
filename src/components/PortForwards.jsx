@@ -22,7 +22,7 @@ export default function PortForwards() {
   };
   return (
     <section className="page">
-      <p className="muted page-note">Open a pod or service and click <b>Forward</b> next to a port. Forwards stop when kubeglass exits.</p>
+      <p className="muted page-note">Open a pod or service and click <b>Forward</b> next to a port. Forwards stop when KubeAtrium exits.</p>
       <ErrorBox error={error} />
       <div className="table-wrap">
         <table className="table">

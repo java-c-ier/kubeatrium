@@ -8,7 +8,7 @@ const CREATED = '2026-12-01T00:00:00Z';
 const labels = { app: 'web' };
 const template = { metadata: { labels }, spec: { containers: [{ name: 'app', image: 'nginx:1.29', ports: [{ containerPort: 80 }] }] } };
 
-// A tiny in-memory Kubernetes API: enough discovery, list, read, patch and delete for kubeglass.
+// A tiny in-memory Kubernetes API: enough discovery, list, read, patch and delete for KubeAtrium.
 export async function startFakeCluster(kubeconfigPath) {
   const objects = {};
   const add = (kind, namespace, name, rest = {}) => {

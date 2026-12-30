@@ -19,7 +19,7 @@ export async function api(path, { method = 'GET', body, query = {} } = {}) {
     body: body ? JSON.stringify(body) : undefined,
   }).catch(() => { throw new ApiError(0, NOT_RUNNING); });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) window.dispatchEvent(new Event('kubeglass:unauthorized'));
+  if (res.status === 401) window.dispatchEvent(new Event('kubeatrium:unauthorized'));
   if (!res.ok) throw new ApiError(res.status, data.message ? plain(data.message) : NOT_RUNNING); // without a message, it came from the proxy
   return data;
 }
