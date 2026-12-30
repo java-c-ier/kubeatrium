@@ -464,6 +464,25 @@ test('editing restarts the pods that need the change', async () => {
   assert.deepEqual(once, ['team-a/deployments/web']);
 });
 
+test('a ConfigMap that a pod with access to the server reads is for administrators', async () => {
+  await setGrants([{ context: 'staging', namespaces: ['team-a'], permissions: { configmaps: ['edit'] } }]);
+  const url = editUrl('configmaps', 'team-a', 'settings');
+  const save = async (cookie, value) => call(cookie, 'PUT', url + Q, await openEdit(cookie, url, (o) => { o.data.LOG_LEVEL = value; }));
+  const web = cluster.objects.deployments.find((d) => d.metadata.namespace === 'team-a');
+  const { template } = web.spec;
+  const volumes = [{ name: 'v', configMap: { name: 'settings' } }];
+
+  web.spec.template = { ...template, spec: { ...template.spec, volumes, hostNetwork: true } };
+  const refused = await save(dev, 'mine');
+  assert.equal(refused.status, 403);
+  assert.match(refused.data.message, /Only administrators can change this ConfigMap/);
+  assert.equal((await save(admin, 'theirs')).status, 200);
+
+  web.spec.template = { ...template, spec: { ...template.spec, volumes } };
+  assert.equal((await save(dev, 'fine')).status, 200, 'an ordinary pod that reads it changes nothing');
+  web.spec.template = template;
+});
+
 test('only administrators edit secrets, and big objects fit', async () => {
   const url = editUrl('secrets', 'team-a', 'db');
   await setGrants([{ context: 'staging', namespaces: '*', permissions: { secrets: ['view', 'reveal', 'edit', 'delete'] } }]);

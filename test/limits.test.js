@@ -46,3 +46,25 @@ test('the service account stays as it is', () => {
   assert.match(change({ serviceAccountName: null, serviceAccount: null }, live), /service account/);
   assert.equal(change({ containers: [{ ...app, image: 'nginx:2' }] }, live), null);
 });
+
+test('a service cannot take over addresses', () => {
+  const service = (spec = {}) => ({ metadata: { name: 'web' }, spec: { selector: { app: 'web' }, ports: [{ port: 80 }], ...spec } });
+  const edit = (spec, live = service()) => beyondNamespace('services', live, { spec });
+  assert.equal(edit({ ports: [{ port: 81 }] }), null);
+  assert.match(edit({ externalIPs: ['192.0.2.7'] }), /externalIPs/);
+  const taken = service({ externalIPs: ['192.0.2.7'] });
+  assert.match(edit({ selector: { app: 'mine' } }, taken), /externalIPs/, 'nor can the traffic of one be redirected');
+  assert.equal(edit({ externalIPs: null }, taken), null, 'giving the address up is fine');
+});
+
+test('an ingress cannot claim other traffic', () => {
+  const rule = (host, path = '/', service = 'web') => ({ host, http: { paths: [{ path, pathType: 'Prefix', backend: { service: { name: service, port: { number: 80 } } } }] } });
+  const live = { metadata: { name: 'web', annotations: { a: '1' } }, spec: { ingressClassName: 'nginx', tls: [{ hosts: ['a.example'], secretName: 'old' }], rules: [rule('a.example')] } };
+  const edit = (patch) => beyondNamespace('ingresses', live, patch);
+  assert.equal(edit({ spec: { rules: [rule('a.example', '/', 'web-2')], tls: [{ hosts: ['a.example'], secretName: 'new' }] }, metadata: { labels: { a: 'b' } } }), null);
+  for (const patch of [{ spec: { rules: [rule('b.example')] } }, { spec: { rules: [rule('a.example', '/login')] } }, { spec: { rules: [rule('a.example'), rule('b.example')] } },
+    { spec: { tls: [{ hosts: ['b.example'] }] } }, { spec: { ingressClassName: 'other' } }, { spec: { defaultBackend: { service: { name: 'web' } } } },
+    { metadata: { annotations: { 'nginx.ingress.kubernetes.io/server-snippet': 'x' } } }, { metadata: { annotations: { a: null } } }]) {
+    assert.match(edit(patch), /take over traffic/, JSON.stringify(patch));
+  }
+});

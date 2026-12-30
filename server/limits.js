@@ -16,7 +16,7 @@ export function merged(into, patch) {
 }
 
 // The description of the pods an object runs, or null: { metadata, spec }.
-function podOf(key, obj) {
+export function podOf(key, obj) {
   if (key === 'pods') return obj;
   if (key === 'cronjobs') return obj.spec?.jobTemplate?.spec?.template ?? null;
   return obj.spec?.template ?? null; // workloads; other kinds have none
@@ -47,12 +47,34 @@ export function nodeAccess(pod) {
 
 const accountsOf = (pod) => ['serviceAccountName', 'serviceAccount'].map((k) => pod.spec?.[k] || null);
 
+// The parts of an Ingress that decide which traffic it gets. Which service answers is left out: that stays in the namespace.
+// Annotations are in, since ingress controllers take settings from them that apply far beyond it.
+const trafficClaims = (ingress) => ({
+  annotations: ingress.metadata?.annotations ?? {},
+  className: ingress.spec?.ingressClassName ?? null,
+  catchAll: !!ingress.spec?.defaultBackend,
+  rules: list(ingress.spec?.rules).map((r) => [r.host ?? null, list(r.http?.paths).map((p) => [p.path ?? null, p.pathType ?? null])]),
+  tls: list(ingress.spec?.tls).map((t) => t.hosts ?? null),
+});
+
+// Services and Ingresses run nothing, but can take over traffic meant for other namespaces.
+function takesTraffic(key, live, patch) {
+  const after = merged(live, patch);
+  if (key === 'services' && after.spec?.externalIPs?.length && !same(live.spec ?? {}, after.spec)) {
+    return 'Only administrators can change a service that uses "externalIPs", because it can take over traffic meant for others.';
+  }
+  if (key === 'ingresses' && !same(trafficClaims(live), trafficClaims(after))) {
+    return "Only administrators can change an ingress's hosts, paths, class or annotations, because they can take over traffic meant for others.";
+  }
+  return null;
+}
+
 // Why someone who is not an administrator may not make this change, or null. Edit is given for a namespace, but pods can reach
 // further. `live` must come from the cluster: the browser's copy proves nothing.
 // Pods that already have access to the node count too, as changing their image or command would take that access over.
 export function beyondNamespace(key, live, patch) {
   const after = podOf(key, merged(live, patch));
-  if (!after) return null;
+  if (!after) return takesTraffic(key, live, patch);
   const before = podOf(key, live) ?? {};
   if (same(before.spec ?? {}, after.spec ?? {}) && same(before.metadata?.annotations ?? {}, after.metadata?.annotations ?? {})) return null;
   const access = nodeAccess(after);

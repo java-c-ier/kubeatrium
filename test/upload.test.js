@@ -95,7 +95,9 @@ test('uploads and removals are in the audit log, without credentials', async () 
 const config = (user = {}, cluster = {}) => JSON.stringify({
   clusters: [{ name: 'c', cluster: { server: 'https://192.0.2.1:6443', ...cluster } }], users: [{ name: 'u', user }], contexts: [{ name: 'x', context: { cluster: 'c', user: 'u' } }],
 });
-const aws = (args, env, command = 'aws') => config({ exec: { apiVersion: 'client.authentication.k8s.io/v1beta1', command, args, env } });
+const EKS = 'https://ABC123.gr7.ap-south-1.eks.amazonaws.com';
+const GKE = 'https://gke-abc-123.asia-south1.gke.goog';
+const aws = (args, env, command = 'aws', cluster = { server: command === 'aws' ? EKS : GKE }) => config({ exec: { apiVersion: 'client.authentication.k8s.io/v1beta1', command, args, env } }, cluster);
 
 test('sign-in methods that are safe to upload are accepted', () => {
   for (const text of [
@@ -122,4 +124,17 @@ test('other files are refused with a reason that quotes nothing from them', () =
   for (const text of ['', 'hello', 'a: [secret-value', '[]', '{}', 'null', JSON.stringify({ contexts: [{ name: 'x', context: { cluster: 'gone' } }] })]) {
     assert.throws(() => readUpload(text), (err) => err.status === 400 && !err.message.includes('secret-value'), text);
   }
+});
+
+test("this machine's cloud sign-in only goes to the cloud's own addresses", () => {
+  const getToken = ['eks', 'get-token', '--cluster-name', 'shop'];
+  const eks = (cluster) => aws(getToken, null, 'aws', cluster);
+  const gke = (cluster) => aws(null, null, 'gke-gcloud-auth-plugin', cluster);
+  for (const server of ['https://abc.yl4.cn-north-1.eks.amazonaws.com.cn', 'https://abc.eks-cluster.ap-south-1.api.aws']) assert.ok(readUpload(eks({ server })), server);
+  const refused = [
+    ...['https://192.0.2.1:6443', 'https://evil.example', 'https://eks.amazonaws.com.evil.example', 'https://evil.example/x.eks.amazonaws.com', 'https://a.eks.amazonaws.com@evil.example', 'http://abc.gr7.ap-south-1.eks.amazonaws.com', GKE].map((server) => eks({ server })),
+    ...['https://192.0.2.1', EKS].map((server) => gke({ server })),
+    ...[{ 'proxy-url': 'http://192.0.2.9:3128' }, { 'tls-server-name': 'evil.example' }, { 'insecure-skip-tls-verify': true }].map((extra) => eks({ server: EKS, ...extra })),
+  ];
+  for (const text of refused) assert.throws(() => readUpload(text), /cloud sign-in/, text);
 });

@@ -14,6 +14,15 @@ const AWS_FLAGS = ['--region', '--cluster-name', '--cluster-id', '--output', '--
 const AWS_ENV = ['AWS_PROFILE', 'AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_STS_REGIONAL_ENDPOINTS'];
 const PLAIN = /^[\w.:/@+=,][\w.:/@+=,-]*$/;
 
+// Those commands fetch a token with this machine's own cloud account, and it goes to whatever server the file names. So the
+// server has to be one only the cloud itself can answer for. A GKE address given as a number could be anybody's.
+const CLOUD_SERVER = {
+  aws: /\.(eks\.amazonaws\.com(\.cn)?|eks-cluster\.[a-z0-9-]+\.api\.aws)$/,
+  'gke-gcloud-auth-plugin': /\.gke\.goog$/,
+};
+// Each of these would let someone else read what is sent to that server.
+const REDIRECTING_KEYS = ['proxy-url', 'tls-server-name', 'insecure-skip-tls-verify'];
+
 const bad = (message) => httpError(400, message);
 const list = (value) => (Array.isArray(value) ? value.filter((v) => v && typeof v === 'object') : []);
 const isSet = (value) => value !== undefined && value !== null && value !== '';
@@ -43,7 +52,17 @@ export function readUpload(text) {
   }
   for (const name of new Set(usable.map((c) => c.context.cluster))) kept.clusters.push({ name, cluster: readCluster(name, clusters.get(name)) });
   for (const name of new Set(usable.map((c) => c.context.user).filter(isSet))) kept.users.push({ name, user: readUser(name, users.get(name)) });
+  for (const { context } of kept.contexts) requireCloudServer(kept, context);
   return { content: JSON.stringify(kept), contexts: usable.map((c) => ({ name: c.name, server: clusters.get(c.context.cluster).server })) };
+}
+
+function requireCloudServer({ clusters, users }, context) {
+  const command = users.find((u) => u.name === context.user)?.user.exec?.command;
+  if (!command) return;
+  const { cluster } = clusters.find((c) => c.name === context.cluster);
+  const { protocol, hostname } = URL.parse(cluster.server);
+  if (protocol === 'https:' && CLOUD_SERVER[command].test(hostname) && !REDIRECTING_KEYS.some((k) => cluster[k])) return;
+  throw bad(`User "${context.user}" would send this computer's cloud sign-in to cluster "${context.cluster}". An uploaded file may only do that for an EKS address or a GKE address ending in "gke.goog", without a proxy or changed certificate checks. ${ON_SERVER}`);
 }
 
 function pick(what, from, keys) {

@@ -5,7 +5,7 @@ import { HttpMethod, KubeConfig, KubernetesObjectApi, PatchStrategy, RequestCont
 import { Agent, fetch } from 'undici';
 import { LAST_APPLIED, changedFields, editable, isMap, patchBetween } from '../shared/edit.js';
 import { parseKubeconfig } from './kubeconfig.js';
-import { beyondNamespace } from './limits.js';
+import { beyondNamespace, nodeAccess, podOf } from './limits.js';
 import { UPLOADED } from '../shared/contexts.js';
 import { KINDS, RESTARTABLE } from '../shared/kinds.js';
 
@@ -277,7 +277,7 @@ export async function workloadsUsing(context, key, namespace, name) {
 
 function references(pod, key) {
   const [ref, keyRef, volume, volumeName] = key === 'secrets' ? ['secretRef', 'secretKeyRef', 'secret', 'secretName'] : ['configMapRef', 'configMapKeyRef', 'configMap', 'name'];
-  const containers = [...(pod.containers || []), ...(pod.initContainers || [])];
+  const containers = [...(pod.containers || []), ...(pod.initContainers || []), ...(pod.ephemeralContainers || [])];
   const volumes = pod.volumes || [];
   return [
     ...containers.flatMap((c) => c.envFrom || []).map((e) => e[ref]?.name),
@@ -285,6 +285,20 @@ function references(pod, key) {
     ...volumes.map((v) => v[volume]?.[volumeName]),
     ...volumes.flatMap((v) => v.projected?.sources || []).map((s) => s[volume]?.name),
   ];
+}
+
+// Everything that runs pods, or can start them again.
+const POD_KINDS = ['pods', 'deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs', 'cronjobs'];
+
+// A ConfigMap can hold what a pod runs, such as its startup script, so changing one that a pod with access to the server reads
+// is as good as changing that pod.
+async function readWithNodeAccess(context, namespace, name) {
+  const lists = await Promise.all(POD_KINDS.map(async (kind) => {
+    const { items } = await rawRequest(context, 'GET', kind, namespace);
+    // A ReplicaSet scaled to 0 is only the history of a Deployment.
+    return items.filter((o) => !(kind === 'replicasets' && o.spec.replicas === 0)).map((o) => podOf(kind, o));
+  }));
+  return lists.flat().some((pod) => pod && nodeAccess(pod).length && references(pod.spec, 'configmaps').includes(name));
 }
 
 const EDIT_TRIES = 3;
@@ -322,6 +336,9 @@ export async function editResource(context, key, namespace, name, patch, { origi
     if (stale.length) throw httpError(409, 'Someone else changed the same settings while you were editing. Copy your changes, click Cancel, then edit it again.');
     const refusal = limited && beyondNamespace(key, live, patch);
     if (refusal) throw httpError(403, refusal);
+    if (limited && key === 'configmaps' && (await readWithNodeAccess(context, namespace, name))) {
+      throw httpError(403, 'Only administrators can change this ConfigMap, because a pod with access to the server it runs on reads it.');
+    }
     try {
       const { resourceVersion } = live.metadata;
       return await rawRequest(context, 'PATCH', key, namespace, name, {
