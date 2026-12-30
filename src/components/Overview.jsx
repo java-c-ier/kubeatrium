@@ -7,6 +7,7 @@ import { Age, Status } from '../columns.jsx';
 import { usePoll } from '../hooks.js';
 import { kubectl, nsFlag } from '../util.js';
 import KubectlHint from './KubectlHint.jsx';
+import { plain } from '../messages.js';
 import ErrorBox from './ErrorBox.jsx';
 import UsageSummary from './UsageSummary.jsx';
 import { UsageMeter, fmtCpu, fmtMem, historyPoints } from '../usage.jsx';
@@ -61,7 +62,7 @@ function Dashboard({ data, context, namespace, actions, onKind }) {
           <UsageSummary label={namespace ? `Memory · ${namespace}` : nodes ? 'Cluster memory' : 'Memory'} used={usage.used.memory} requested={usage.requested.memory} limits={usage.limits.memory} capacity={usage.capacity?.memory} format={fmtMem} points={trend('memory')} />
         </div>
       ) : usage?.error ? (
-        <ErrorBox error={{ message: `Resource usage unavailable: ${usage.error}` }} />
+        <ErrorBox error={{ message: `Resource usage unavailable: ${plain(usage.error)}` }} />
       ) : null}
 
       <div className="panels">

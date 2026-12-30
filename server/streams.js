@@ -139,24 +139,24 @@ export function stopAllPortForwards() {
 
 async function resolveTarget(kc, namespace, kind, name, port) {
   if (kind === 'pods') return { pod: name, port };
-  if (kind !== 'services') throw httpError(400, 'Port forward supports pods and services');
+  if (kind !== 'services') throw httpError(400, 'Ports can only be forwarded from pods and services');
 
   const core = kc.makeApiClient(CoreV1Api);
   const svc = await core.readNamespacedService({ name, namespace });
   const selector = svc.spec?.selector;
-  if (!selector || Object.keys(selector).length === 0) throw httpError(400, `Service ${name} has no selector`);
+  if (!selector || Object.keys(selector).length === 0) throw httpError(400, `${name} isn't connected to any pods, so its port can't be forwarded.`);
   const labelSelector = Object.entries(selector).map(([k, v]) => `${k}=${v}`).join(',');
   const pods = await core.listNamespacedPod({ namespace, labelSelector });
   const pod = pods.items.find((p) => p.status?.conditions?.some((c) => c.type === 'Ready' && c.status === 'True'));
-  if (!pod) throw httpError(409, `No ready pod behind service ${name}`);
+  if (!pod) throw httpError(409, `None of the pods behind ${name} are ready. Try again in a moment.`);
 
   const svcPort = svc.spec.ports?.find((p) => p.port === port);
-  if (!svcPort) throw httpError(400, `Service ${name} has no port ${port}`);
+  if (!svcPort) throw httpError(400, `${name} doesn't have port ${port}.`);
   const targetPort = svcPort.targetPort ?? svcPort.port;
   if (typeof targetPort === 'number' || /^\d+$/.test(targetPort)) return { pod: pod.metadata.name, port: Number(targetPort) };
 
   const named = pod.spec.containers.flatMap((c) => c.ports || []).find((p) => p.name === targetPort);
-  if (!named) throw httpError(400, `Named port "${targetPort}" not found on pod ${pod.metadata.name}`);
+  if (!named) throw httpError(400, `The pod behind this service has no port called "${targetPort}".`);
   return { pod: pod.metadata.name, port: named.containerPort };
 }
 

@@ -218,7 +218,7 @@ async function verifyPassword(password, stored) {
 }
 
 function cleanGrants(grants) {
-  if (!Array.isArray(grants)) throw httpError(400, 'grants must be a list');
+  if (!Array.isArray(grants)) throw httpError(400, 'The access rules could not be read. Reload the page and try again.');
   const clean = grants.map((g) => {
     if (typeof g?.context !== 'string' || !g.context) throw httpError(400, 'Choose a cluster for every rule');
     const all = g.namespaces === '*';
@@ -244,12 +244,12 @@ function cleanGrants(grants) {
 }
 
 export function requireNamespace(value) {
-  if (typeof value !== 'string' || !NAMESPACE.test(value)) throw httpError(400, 'Invalid namespace');
+  if (typeof value !== 'string' || !NAMESPACE.test(value)) throw httpError(400, 'This namespace name is not valid');
   return value;
 }
 
 // client-node puts names into URL paths, where "../" would reach another namespace than the one we authorized.
 export function requireName(value) {
-  if (typeof value !== 'string' || !/^[A-Za-z0-9:._-]+$/.test(value) || value === '.' || value === '..') throw httpError(400, 'Invalid resource name');
+  if (typeof value !== 'string' || !/^[A-Za-z0-9:._-]+$/.test(value) || value === '.' || value === '..') throw httpError(400, 'This name is not valid');
   return value;
 }

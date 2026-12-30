@@ -5,6 +5,7 @@ import { KINDS } from '../../shared/kinds.js';
 import { ACTIONS } from '../../shared/permissions.js';
 import { Status } from '../columns.jsx';
 import { usePoll } from '../hooks.js';
+import { plain } from '../messages.js';
 import { formatTime, zoneOffset } from '../time.js';
 import { age, countOf } from '../util.js';
 import { clusterName } from './Users.jsx';
@@ -112,7 +113,7 @@ export default function Audit() {
                 <td title={what(e)}>{what(e) || <span className="faint">–</span>}</td>
                 <td>{e.namespace || <span className="faint">–</span>}</td>
                 <td title={clustersOf(e).join(', ')}>{clusterNames(e) || <span className="faint">–</span>}</td>
-                <td title={e.error}>{e.error ? <Status tone="critical" value={`Failed: ${e.error}`} /> : <Status tone="good" value="Done" />}</td>
+                <td title={e.error}>{e.error ? <Status tone="critical" value={`Failed: ${plain(e.error)}`} /> : <Status tone="good" value="Done" />}</td>
               </tr>
             ))}
           </tbody>

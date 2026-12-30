@@ -5,14 +5,21 @@ import { decodeBase64 } from './util.js';
 export const toYaml = (obj) => dump(obj, { lineWidth: -1, noRefs: true });
 
 // Reads one edited object. Errors name the line but never quote it, since it may hold a secret.
+function yamlAdvice(reason) {
+  if (/tab/i.test(reason)) return 'Use spaces instead of tabs.';
+  if (/duplicat/i.test(reason)) return 'The same name is there twice.';
+  if (/indent/i.test(reason)) return 'Check the spaces at the start of the line.';
+  return 'Check for missing spaces, colons, quotes or brackets.';
+}
+
 export function parseYaml(text) {
   let obj;
   try {
     obj = load(text, { schema: CORE_SCHEMA });
   } catch (err) {
-    throw new Error(`This is not valid YAML: ${err.reason || 'check the syntax'}${err.mark ? ` (line ${err.mark.line + 1})` : ''}`);
+    throw new Error(`There is a mistake in the YAML${err.mark ? ` near line ${err.mark.line + 1}` : ''}. ${yamlAdvice(err.reason || '')}`);
   }
-  if (!isMap(obj) || !isMap(obj.metadata)) throw new Error('This must be one object with metadata.');
+  if (!isMap(obj) || !isMap(obj.metadata)) throw new Error('The "metadata" part is missing. Put it back, and keep only one item in the editor.');
   let old;
   try {
     old = load(text, { schema: YAML11_SCHEMA });
@@ -25,7 +32,7 @@ export function parseYaml(text) {
 
 // kubectl reads 0400 as octal, current YAML as four hundred. Guessing wrong would change file permissions.
 function rejectOctal(now, old, path) {
-  if (typeof now === 'number' && typeof old === 'number' && now !== old) throw new Error(`${path.join('.')} starts with 0, which is ambiguous. Write 0o${now} for octal, or ${now} for a plain number.`);
+  if (typeof now === 'number' && typeof old === 'number' && now !== old) throw new Error(`"${path.at(-1)}" starts with 0, which can be read in two ways. Write 0o${now} for octal, or ${now} for a plain number.`);
   if (now && old && typeof now === 'object' && typeof old === 'object') for (const key of Object.keys(now)) rejectOctal(now[key], old[key], [...path, key]);
 }
 
@@ -38,7 +45,7 @@ export const plainSecret = (obj) => mapData(obj, (value) => (isBinary(value) ? v
 export function encodeSecret(edited, original) {
   if (!isMap(edited.data)) return edited;
   return mapData(edited, (value, key) => {
-    if (typeof value !== 'string') throw new Error(`data.${key} must be text. Put the value in quotes.`);
+    if (typeof value !== 'string') throw new Error(`"${key}" must be text. Put the value in quotes.`);
     const was = original.data?.[key];
     if (was !== undefined && (isBinary(was) || decodeBase64(was) === value)) return isBinary(was) ? value : was;
     return btoa(Array.from(new TextEncoder().encode(value), (byte) => String.fromCharCode(byte)).join(''));

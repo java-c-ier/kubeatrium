@@ -8,6 +8,7 @@ import { kubectl } from '../util.js';
 import { METRICS_POLL_MS, Sparkline, UsageMeter, aggregate, fmtCpu, fmtMem, historyPoints, useHistory, workloadOf } from '../usage.jsx';
 import { useAccess } from '../access.js';
 import KubectlHint from './KubectlHint.jsx';
+import { plain } from '../messages.js';
 import ErrorBox from './ErrorBox.jsx';
 import UsageSummary from './UsageSummary.jsx';
 
@@ -81,7 +82,7 @@ export default function ResourceUsage({ context, onNamespace, actions }) {
       </header>
       <KubectlHint command={kubectl(context, 'top', 'pods', '-A', '--sort-by=cpu')} />
       <ErrorBox error={error} />
-      {data && !data.metrics.available && <ErrorBox error={{ message: `Usage unavailable: ${data.metrics.error || 'no metrics yet'}` }} />}
+      {data && !data.metrics.available && <ErrorBox error={{ message: `Usage unavailable: ${plain(data.metrics.error || 'no metrics yet')}` }} />}
       {data && (
         <div className="usage-summary">
           <UsageSummary label={withNodes ? 'Cluster CPU' : 'CPU'} used={clusterUsed.cpu} requested={total.reqCpu} limits={total.limCpu} capacity={capacity?.cpu} format={fmtCpu} points={withNodes ? historyPoints(cluster.data, 'cpu') : undefined} />

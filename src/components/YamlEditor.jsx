@@ -3,6 +3,7 @@ import { api, resourcePath } from '../api.js';
 import { editable, patchBetween } from '../../shared/edit.js';
 import { KINDS } from '../../shared/kinds.js';
 import { encodeSecret, parseYaml, plainSecret, toYaml } from '../yaml.js';
+import { toast } from '../toast.jsx';
 import ErrorBox from './ErrorBox.jsx';
 
 // Edits one live object. Loads its own fresh copy, because the drawer's copy may lack fields this app does not know.
@@ -11,7 +12,7 @@ export default function YamlEditor({ context, item, actions, onClose }) {
   const [live, setLive] = useState(null); // { object, uid, uses }
   const [initial, setInitial] = useState('');
   const [text, setText] = useState('');
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // why it could not be loaded
   const [busy, setBusy] = useState(false);
   const dirty = text !== initial;
 
@@ -44,16 +45,15 @@ export default function YamlEditor({ context, item, actions, onClose }) {
   }, [dirty]);
 
   const save = async () => {
-    setError(null);
     setBusy(true);
     try {
       const read = (yaml) => editable(isSecret ? encodeSecret(parseYaml(yaml), live.object) : parseYaml(yaml));
       const original = read(initial);
       const edited = read(text);
-      if (!Object.keys(patchBetween(original, edited)).length) throw new Error('Nothing to save: no field has a different value.');
+      if (!Object.keys(patchBetween(original, edited)).length) throw new Error("Nothing was changed, so there is nothing to save.");
       if (await actions.saveYaml(item, { original, edited, uid: live.uid }, { before: initial, after: text, uses: live.uses })) onClose();
     } catch (err) {
-      setError(err);
+      toast(err.message, 'error');
     }
     setBusy(false);
   };
@@ -82,7 +82,6 @@ export default function YamlEditor({ context, item, actions, onClose }) {
         <textarea aria-label={`YAML of ${KINDS[item.kind].kind} ${item.name}`} autoFocus spellCheck={false} autoCapitalize="none" autoComplete="off" wrap="off" rows={lines} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKeyDown} />
       </div>
       <footer>
-        <ErrorBox error={error} />
         <div>
           <span className={`save-state ${dirty ? 'dirty' : ''}`} role="status">{dirty ? 'Unsaved changes' : 'No changes yet'}</span>
           <span className="spacer" />

@@ -546,7 +546,6 @@ kbd {
 /* Stays in view while a long file scrolls behind it. */
 .yaml-editor footer { position: sticky; bottom: -24px; margin-top: 12px; padding: 10px 20px; border-top: 1px solid var(--border); background: var(--bg-elevated); }
 .yaml-editor footer > div:last-child { display: flex; align-items: center; gap: 8px; }
-.yaml-editor footer .error-box { margin: 0 0 10px; max-height: 160px; overflow-y: auto; }
 .yaml-diff { margin: 0; padding: 8px 0; max-height: 46vh; overflow: auto; }
 .yaml-diff div { width: max-content; min-width: 100%; padding: 0 14px; color: var(--muted); }
 .yaml-diff .added { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--text-strong); }

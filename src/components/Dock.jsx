@@ -4,6 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { ChevronDown, ChevronUp, Download, FileText, Search, SquareTerminal, X } from 'lucide-react';
 import { wsUrl } from '../api.js';
 import { kubectl, storage, store } from '../util.js';
+import { plain } from '../messages.js';
 import { toast } from '../toast.jsx';
 import Select from './Select.jsx';
 import { formatLogLine } from '../time.js';
@@ -91,8 +92,8 @@ function LogsView({ tab }) {
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
-        setStatus(msg.type === 'error' ? `error: ${msg.message}` : 'ended');
-        if (msg.type === 'error') toast(`Logs for ${tab.pod}: ${msg.message}`, 'error');
+        setStatus(msg.type === 'error' ? '' : 'ended'); // the toast says why
+        if (msg.type === 'error') toast(`Logs for ${tab.pod}: ${plain(msg.message)}`, 'error');
         return;
       }
       const parts = (buffer.partial + decoder.decode(e.data, { stream: true })).split('\n');
@@ -155,7 +156,7 @@ function LogsView({ tab }) {
           <input placeholder="Filter lines…" value={filter} onChange={(e) => setFilter(e.target.value)} />
         </div>
         <button className="btn-ghost" onClick={download}><Download size={14} /> Download</button>
-        <span className={`muted small ${status.startsWith('error') ? 'bad-text' : ''}`}>{term ? `${shown.length}/${lines.length} lines · ` : `${lines.length} lines · `}{status}</span>
+        <span className="muted small">{term ? `${shown.length}/${lines.length} lines` : `${lines.length} lines`}{status && ` · ${status}`}</span>
       </div>
       <KubectlHint command={kubectl(tab.context, 'logs', previous ? '--previous' : '-f', tab.pod, `-c ${container}`, `-n ${tab.namespace}`, `--tail=${tail}`, timestamps ? '--timestamps' : '')} />
       <div className="logs-body" ref={scrollRef} onScroll={onScroll}>
@@ -203,10 +204,7 @@ function ShellView({ tab, visible }) {
     ws.onmessage = (e) => {
       if (typeof e.data === 'string') {
         const msg = JSON.parse(e.data);
-        if (msg.type === 'error') {
-          term.write(`\r\n\x1b[31m${msg.message}\x1b[0m\r\n`);
-          toast(`Shell in ${tab.pod}: ${msg.message}`, 'error');
-        }
+        if (msg.type === 'error') toast(`Shell in ${tab.pod}: ${plain(msg.message)}`, 'error');
         if (msg.type === 'exit') term.write(`\r\n\x1b[90m[session ended${msg.status === 'Failure' ? `: ${msg.message}` : ''}]\x1b[0m\r\n`);
         return;
       }

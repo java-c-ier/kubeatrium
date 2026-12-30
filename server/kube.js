@@ -78,7 +78,7 @@ export function allContexts() {
 // A KubeConfig bound to one context. Each context gets its own instance so concurrent requests never race on setCurrentContext.
 export function configFor(context) {
   const source = contexts.get(context);
-  if (!source) throw httpError(404, `Unknown context "${context}"`);
+  if (!source) throw httpError(404, "This cluster isn't in kubeglass any more.");
   if (hidden.has(context)) throw httpError(404, 'This cluster is hidden in kubeglass. An administrator can show it again.');
   let entry = clients.get(context);
   if (!entry) {
@@ -213,13 +213,13 @@ export async function readForEdit(context, key, namespace, name) {
 // Turns an edit into the smallest patch, refusing what an edit cannot change. Returns { patch, changed }.
 export function planEdit(key, namespace, name, { original, edited } = {}) {
   const def = kindDef(key);
-  if (![original, edited].every((o) => isMap(o) && isMap(o.metadata))) throw httpError(400, 'The edit must be one object with metadata');
+  if (![original, edited].every((o) => isMap(o) && isMap(o.metadata))) throw httpError(400, 'The "metadata" part is missing. Put it back, and keep only one item in the editor.');
   const patch = patchBetween(original, edited);
   const { metadata: m } = edited;
   if (edited.apiVersion !== def.apiVersion || edited.kind !== def.kind || m.name !== name || (m.namespace ?? undefined) !== namespace || 'apiVersion' in patch || 'kind' in patch || 'name' in (patch.metadata || {}) || 'namespace' in (patch.metadata || {})) {
-    throw httpError(400, 'apiVersion, kind, name and namespace cannot be changed. Create a new resource instead.');
+    throw httpError(400, "The name, namespace and type can't be changed here.");
   }
-  if (!Object.keys(patch).length) throw httpError(400, 'Nothing to save: no field has a different value.');
+  if (!Object.keys(patch).length) throw httpError(400, 'Nothing was changed, so there is nothing to save.');
   return { patch, changed: changedFields(patch, original) };
 }
 
@@ -233,7 +233,7 @@ export async function editResource(context, key, namespace, name, patch, { origi
     const live = await rawRequest(context, 'GET', key, namespace, name);
     if (live.metadata.uid !== uid) throw httpError(409, `${name} was deleted and created again since you opened it. Open it again before editing.`);
     const stale = changedFields(patch, editable(original), editable(live));
-    if (stale.length) throw httpError(409, `Someone else changed ${stale.slice(0, 5).join(', ')} since you opened this. Copy your changes, cancel, and edit again.`);
+    if (stale.length) throw httpError(409, 'Someone else changed the same settings while you were editing. Copy your changes, click Cancel, then edit it again.');
     try {
       const { resourceVersion } = live.metadata;
       return await rawRequest(context, 'PATCH', key, namespace, name, {

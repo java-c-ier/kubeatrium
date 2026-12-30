@@ -5,6 +5,7 @@ import { countOf, forwardHost, isProd, kubectl, shortContext, storage, store } f
 import { forgetData, PollingPaused, savedPage, usePageHistory, usePoll } from './hooks.js';
 import { Activity, LayoutDashboard, LayoutGrid, ScrollText, ShieldCheck, Waypoints } from 'lucide-react';
 import { KIND_ICONS } from './icons.js';
+import { plain } from './messages.js';
 import { toast } from './toast.jsx';
 import { AccessContext } from './access.js';
 import { namespacesOf } from '../shared/permissions.js';
@@ -80,8 +81,8 @@ export default function App({ user, theme, onSession }) {
       setLoadError(null);
       if (reload) toast('Kubeconfig reloaded');
     } catch (err) {
-      setLoadError(err);
       if (reload) toast(err.message, 'error');
+      else setLoadError(err);
     }
   }, []);
   const rules = JSON.stringify([user.admin, user.grants]);
@@ -190,7 +191,7 @@ export default function App({ user, theme, onSession }) {
       unsaved.current = name;
     },
 
-    // Shows what will change, then saves. Resolves to false when cancelled and throws when the cluster refuses.
+    // Shows what will change, then saves. Resolves to false when cancelled or refused by the cluster.
     async saveYaml(item, body, { before, after, uses }) {
       const { kind } = KINDS[item.kind];
       const ok = await ask(ConfirmDialog, {
@@ -205,13 +206,13 @@ export default function App({ user, theme, onSession }) {
       try {
         result = await api(resourcePath(item.kind, item.namespace, item.name), { method: 'PUT', body, query: { context: contextName } });
       } catch (err) {
-        toast(`Could not save ${item.name}`, 'error'); // the editor shows why
-        throw err;
+        toast(`Could not save ${item.name}. ${err.message}`, 'error');
+        return false;
       }
       unsaved.current = null;
       const { restarted, failed, restartError } = result;
-      toast(`Saved ${kind} ${item.name}${RESTARTABLE.has(item.kind) ? '. Its pods are restarting' : restarted.length ? `. Restarting ${workloadNames(restarted)}` : ''}`);
-      if (failed.length || restartError) toast(`Saved, but could not restart ${failed.length ? workloadNames(failed) : `what uses it: ${restartError}`}. Those pods still have the old values.`, 'error');
+      toast(`Saved ${item.name}${RESTARTABLE.has(item.kind) ? '. Its pods are restarting' : restarted.length ? `. Restarting ${workloadNames(restarted)}` : ''}`);
+      if (failed.length || restartError) toast(`Saved, but could not restart ${failed.length ? workloadNames(failed) : `what uses it`}. Those pods still have the old values.${restartError ? ` ${plain(restartError)}` : ''}`, 'error');
       setRefreshSignal((n) => n + 1);
       return true;
     },

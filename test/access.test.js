@@ -342,7 +342,7 @@ test('an edit is refused when it is stale, misspelled, empty or changes identity
   live.spec.replicas = 2;
   const refused = await save(stale);
   assert.equal(refused.status, 409);
-  assert.match(refused.data.message, /spec\.replicas/);
+  assert.match(refused.data.message, /Someone else changed the same settings/);
   assert.equal(live.spec.replicas, 2);
   assert.equal((await save({ ...(await openEdit(dev, url, scale(7))), uid: 'another' })).status, 409, 'recreated under the same name');
   const typo = await save(await openEdit(dev, url, (o) => { o.spec.replicaz = 3; }));
@@ -426,10 +426,10 @@ test('YAML survives a round trip, and ambiguous input is refused', async () => {
   const { toYaml, parseYaml, plainSecret, encodeSecret, lineDiff } = await import('../src/yaml.js');
   const odd = { metadata: { name: 'x' }, data: Object.fromEntries(['0400', 'yes', '1e3', '2026-12-01T00:00:00Z', 'null', '~', 'a\nb\n\n', '  x\n y', '1:30', '', 'a: b #c', '0x1F', '\r\n', 'é\u0007'].map((v, i) => [`k${i}`, v])) };
   assert.deepEqual(parseYaml(toYaml(odd)), odd);
-  assert.throws(() => parseYaml('metadata: {}\nspec:\n  mode: 0400'), /spec\.mode.*0o400/);
+  assert.throws(() => parseYaml('metadata: {}\nspec:\n  mode: 0400'), /"mode" starts with 0.*0o400/);
   assert.equal(parseYaml('metadata: {}\nmode: 0o400').mode, 256);
   assert.throws(() => parseYaml('metadata: {}\na: hunter2\na: hunter2'), (err) => /line 3/.test(err.message) && !err.message.includes('hunter2'));
-  assert.throws(() => parseYaml('- a'), /one object/);
+  assert.throws(() => parseYaml('- a'), /"metadata" part is missing/);
   const secret = { metadata: { name: 's' }, data: { text: btoa('old'), same: btoa('keep'), bin: '/+8=' } };
   const plain = plainSecret(secret);
   assert.deepEqual(plain.data, { text: 'old', same: 'keep', bin: '/+8=' });

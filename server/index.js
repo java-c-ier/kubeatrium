@@ -65,7 +65,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
 
   const api = express.Router();
   api.use((req, res, next) => {
-    if (req.method !== 'GET' && !sameOrigin(req)) return res.status(403).json({ message: 'Cross-origin request blocked' });
+    if (req.method !== 'GET' && !sameOrigin(req)) return res.status(403).json({ message: 'This request came from another website, so it was blocked.' });
     req.session = sessionFromToken(readCookie(req));
     req.user = sessionUser(req.session);
     next();
@@ -152,7 +152,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   api.put('/users/:id', requireAdmin, handle(async (req) => {
     const input = req.body || {};
     if (req.params.id === req.user.id) {
-      if (input.admin === false || input.active === false) throw httpError(400, 'You cannot demote or deactivate your own account');
+      if (input.admin === false || input.active === false) throw httpError(400, "You can't deactivate your own account or remove its administrator role.");
       if (input.password !== undefined) throw httpError(400, 'Change your own password from the account menu');
     }
     const before = listUsers().find((u) => u.id === req.params.id);
@@ -278,7 +278,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
   api.post('/resources/:kind/:namespace/:name/scale', handle(async (req) => {
     const r = authorize(req, 'scale');
     const replicas = Number(req.body.replicas);
-    if (!Number.isInteger(replicas) || replicas < 0) throw httpError(400, 'replicas must be a non-negative integer');
+    if (!Number.isInteger(replicas) || replicas < 0) throw httpError(400, 'Enter a whole number of replicas, 0 or more.');
     await audited({ ...entryFor(req, 'scale', r), replicas }, () => scaleResource(...r, replicas));
     return { ok: true };
   }));
@@ -294,7 +294,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
     const f = req.body || {};
     requireNamespace(f.namespace);
     requireName(f.name);
-    if (f.kind !== 'pods' && f.kind !== 'services') throw httpError(400, 'Port forward supports pods and services');
+    if (f.kind !== 'pods' && f.kind !== 'services') throw httpError(400, 'Ports can only be forwarded from pods and services');
     if (!canForward(req.user, f)) throw denied(`forward ports in ${f.namespace}`);
     return audited(forwardEntry(req, 'forward', f), () => startPortForward(f, req.user.id));
   }));

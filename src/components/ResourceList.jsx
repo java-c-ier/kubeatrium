@@ -8,6 +8,7 @@ import { countOf, kubectl, nsFlag } from '../util.js';
 import { aggregate, useMetrics, workloadOf } from '../usage.jsx';
 import { useAccess } from '../access.js';
 import KubectlHint from './KubectlHint.jsx';
+import { plain } from '../messages.js';
 import ErrorBox from './ErrorBox.jsx';
 
 const SKELETON_ROWS = 8;
@@ -84,7 +85,7 @@ export default function ResourceList({ context, kind, namespace, selected, actio
       </header>
       <KubectlHint command={kubectl(context, 'get', kind, def.namespaced ? nsFlag(ns) : '', kind === 'pods' ? '-o wide' : '')} />
       {(kind === 'pods' || kind === 'nodes') && <KubectlHint command={kubectl(context, 'top', kind === 'pods' ? 'pods' : 'nodes', kind === 'pods' ? nsFlag(ns) : '', '--sort-by=cpu')} />}
-      {metrics && !metrics.available && metrics.error && (kind === 'pods' || kind === 'nodes' || isWorkload) && <ErrorBox error={{ message: `Usage unavailable: ${metrics.error}` }} />}
+      {metrics && !metrics.available && metrics.error && (kind === 'pods' || kind === 'nodes' || isWorkload) && <ErrorBox error={{ message: `Usage unavailable: ${plain(metrics.error)}` }} />}
       <ErrorBox error={error} />
       <div className="table-wrap">
         <table className={`table ${view.active ? 'windowed' : ''}`} aria-rowcount={rows.length + 1}>
