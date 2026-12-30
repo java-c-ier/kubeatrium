@@ -8,9 +8,24 @@ export function toast(text, type = 'ok') {
   window.dispatchEvent(new CustomEvent('kubeglass:toast', { detail: { text, type } }));
 }
 
+// Browsers only offer navigator.clipboard over HTTPS and on localhost. This older way also works over plain HTTP.
+function copyWithoutHttps(text) {
+  const focused = document.activeElement;
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.cssText = 'position: fixed; opacity: 0;';
+  (focused?.closest('dialog') || document.body).append(area); // an open dialog makes everything outside it unselectable
+  area.select();
+  const copied = document.execCommand('copy');
+  area.remove();
+  focused?.focus();
+  if (!copied) throw new Error('Copying was refused');
+}
+
 export async function copyText(text, what) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (navigator.clipboard) await navigator.clipboard.writeText(text);
+    else copyWithoutHttps(text);
     toast(`${what} copied`);
     return true;
   } catch {

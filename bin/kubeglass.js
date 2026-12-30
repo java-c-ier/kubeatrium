@@ -11,9 +11,7 @@ const HELP = `kubeglass - a local Kubernetes dashboard
 Usage: kubeglass [options]
 
 Options:
-  --port <n>    Preferred port (default ${DEFAULT_PORT}; the next free port is used if busy)
-  --public-url <url>
-                Address of an HTTPS reverse proxy on this machine, to share kubeglass with others
+  --port <n>    Port to use (default ${DEFAULT_PORT}, or the next free one if that is busy)
   --no-open     Do not open the browser
   --dev         Development mode with hot reload
   -h, --help    Show this help
@@ -28,8 +26,6 @@ if (args.includes('-h') || args.includes('--help')) {
 }
 const portArg = args.indexOf('--port');
 const port = portArg >= 0 ? Number(args[portArg + 1]) : DEFAULT_PORT;
-const urlArg = args.indexOf('--public-url');
-const publicUrl = urlArg >= 0 ? args[urlArg + 1] : undefined;
 
 const dev = args.includes('--dev');
 
@@ -46,9 +42,9 @@ function isRestart() {
   }
 }
 
-const app = await startServer({ port, publicUrl, dev });
+const app = await startServer({ port, exactPort: portArg >= 0, dev });
 console.log(`\n  kubeglass is running at ${app.url}`);
-if (app.setupRequired) console.log(`  Open this link to create the administrator account: ${app.openUrl}`);
+if (app.setupRequired) console.log(`  Open this link to create the administrator account: ${app.openUrl}\n  Behind a reverse proxy, put the part from # after your own address.`);
 console.log();
 console.log('  Press Ctrl+C to stop.\n');
 if (!args.includes('--no-open') && !isRestart()) await open(app.openUrl);

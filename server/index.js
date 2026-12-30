@@ -32,15 +32,14 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 /**
  * Starts the kubeglass server on 127.0.0.1. Every /api and /ws call needs a session cookie holding a signed JWT, and is
  * checked against that user's access rules. The first administrator is created through the setup link printed at startup.
- * `publicUrl` is the address of a reverse proxy on this machine that shares kubeglass with other people.
+ * A reverse proxy on this machine may share kubeglass at any address. It says which one in X-Forwarded-Host, as Apache does by itself.
+ * With `exactPort`, a busy port is an error, because a proxy would keep talking to whatever took it.
  */
-export async function startServer({ port, dev = false, publicUrl } = {}) {
+export async function startServer({ port, dev = false, exactPort = false } = {}) {
   setHiddenContexts(getHiddenClusters());
   const setupToken = randomBytes(24).toString('hex');
-  const shared = publicUrl ? new URL(publicUrl) : null;
   const app = express();
   const server = http.createServer(app);
-  const isKnownHost = (host) => isLocalHost(host) || (!!shared && host === shared.host);
 
   app.disable('x-powered-by');
   // No page may show kubeglass in a frame and trick someone into clicking it. Port forwards make this a real risk: the browser
@@ -51,15 +50,16 @@ export async function startServer({ port, dev = false, publicUrl } = {}) {
   });
   // Blocks DNS-rebinding: a page on evil.example resolving to 127.0.0.1 still sends Host: evil.example.
   app.use((req, res, next) => {
-    if (!isKnownHost(req.headers.host)) return res.status(403).send('kubeglass does not answer on this host');
+    if (!isLocalHost(req.headers.host)) return res.status(403).send('kubeglass does not answer on this host');
     next();
   });
   const json = express.json();
   app.use((req, res, next) => (isEdit(req) ? next() : json(req, res, next))); // edits are read below, once the user is known
 
-  const cookie = { httpOnly: true, sameSite: 'strict', path: '/', secure: shared?.protocol === 'https:' };
+  // Browsers drop a secure cookie on a page without HTTPS, so this depends on how the page was opened.
+  const cookieFor = ({ req }) => ({ httpOnly: true, sameSite: 'strict', path: '/', secure: !!req.headers.origin?.startsWith('https:') });
   const signIn = (res, user) => {
-    res.cookie(COOKIE, issueToken(user), { ...cookie, maxAge: SESSION_SECONDS * 1000 });
+    res.cookie(COOKIE, issueToken(user), { ...cookieFor(res), maxAge: SESSION_SECONDS * 1000 });
     return { user: publicUser(user) };
   };
 
@@ -83,7 +83,7 @@ export async function startServer({ port, dev = false, publicUrl } = {}) {
     return signIn(res, user);
   }));
   api.post('/auth/login', handle(async (req, res) => {
-    const address = shared ? callerAddress(req.headers['x-forwarded-for']) : null; // only a proxy we were told about is believed
+    const address = callerAddress(req.headers['x-forwarded-for']); // from the proxy: nothing else can reach this port from outside
     const from = address ? { address } : {};
     try {
       const user = await login(req.body?.username, req.body?.password, address);
@@ -101,7 +101,7 @@ export async function startServer({ port, dev = false, publicUrl } = {}) {
       endRevokedAccess();
       record({ user: req.user.username, action: 'signout' });
     }
-    res.clearCookie(COOKIE, cookie);
+    res.clearCookie(COOKIE, cookieFor(res));
     res.json({ ok: true });
   });
 
@@ -317,7 +317,7 @@ export async function startServer({ port, dev = false, publicUrl } = {}) {
     const session = sessionFromToken(readCookie(req));
     const user = sessionUser(session);
     const allowed = () => hasContext(params.context) && can(sessionUser(session), params.context, 'pods', params.namespace, stream.action);
-    if (!isKnownHost(req.headers.host) || !sameOrigin(req) || !validPod(params) || !allowed()) {
+    if (!isLocalHost(req.headers.host) || !sameOrigin(req) || !validPod(params) || !allowed()) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       return socket.destroy();
     }
@@ -351,6 +351,10 @@ export async function startServer({ port, dev = false, publicUrl } = {}) {
   }
 
   const actualPort = await listenWithFallback(server, port);
+  if (exactPort && actualPort !== port) {
+    server.close();
+    throw new Error(`Port ${port} is already in use. Stop what is using it, or pass another --port.`);
+  }
   const url = `http://localhost:${actualPort}`;
   const close = () => {
     stopAllPortForwards();
@@ -464,11 +468,14 @@ function isLocalHost(host) {
   return LOCAL_HOSTS.has(hostname);
 }
 
+// Behind a proxy, `Host` is this server and X-Forwarded-Host the address people opened. A proxy appends to what the caller sent, so
+// only the last value counts. Another site's page cannot send this header: browsers ask first, and kubeglass never agrees.
 function sameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
+  const host = req.headers['x-forwarded-host']?.split(',').at(-1).trim() || req.headers.host;
   try {
-    return new URL(origin).host === req.headers.host;
+    return new URL(origin).host === host;
   } catch {
     return false;
   }

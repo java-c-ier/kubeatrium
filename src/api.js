@@ -5,10 +5,13 @@ export class ApiError extends Error {
   }
 }
 
+// Relative to the page, which may be served under a path by a reverse proxy. There is only one page, so this is always its folder.
+const fromPage = (path) => new URL(`.${path}`, document.baseURI);
+
 export async function api(path, { method = 'GET', body, query = {} } = {}) {
   const params = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== ''));
   const qs = params.toString();
-  const res = await fetch(`/api${path}${qs ? `?${qs}` : ''}`, {
+  const res = await fetch(fromPage(`/api${path}${qs ? `?${qs}` : ''}`), {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
@@ -24,6 +27,7 @@ export function resourcePath(kind, namespace, name) {
 }
 
 export function wsUrl(path, params) {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${proto}://${location.host}${path}?${new URLSearchParams(params)}`;
+  const url = fromPage(`${path}?${new URLSearchParams(params)}`);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
 }

@@ -35,9 +35,8 @@ yarn start
 kubeglass starts on port 7878, or the next free port if that one is busy, and opens your browser automatically. The first start opens a setup link where you create the administrator account.
 
 ```
-yarn start --port 9000    # preferred port
+yarn start --port 9000    # use this port
 yarn start --no-open      # don't open a browser
-yarn start --public-url https://kube.example.com   # shared through a reverse proxy
 yarn dev                  # development mode with hot reload
 ```
 
@@ -98,14 +97,30 @@ Older versions kept this in `auth.json` and `audit.log`. They are moved into the
 
 If every administrator is locked out, stop kubeglass, delete `kubeglass.db` and any files whose names start with `kubeglass.db-`, and start it again. This removes all users, rules and the audit log.
 
-To share kubeglass, run it on one machine behind a reverse proxy that terminates HTTPS, passes the original `Host` header and supports WebSockets, and start it with `--public-url`. Port forwards open on the machine running kubeglass, so remote users can't reach them.
+### Sharing it through Apache
+
+To share kubeglass, run it on one machine with Apache 2.4.47 or newer in front. Apache serves the pages and passes the rest to kubeglass, at whatever name or IP the server has. Run `yarn build`, copy the contents of `dist/` to `/var/www/html/k8s/`, and keep kubeglass running with `node bin/kubeglass.js --no-open --port 7878`. With the modules `proxy`, `proxy_http` and `headers` enabled, this serves it at `/k8s`:
+
+```apache
+ProxyPass /k8s/ws/  http://127.0.0.1:7878/ws/  upgrade=websocket timeout=43200
+ProxyPass /k8s/api/ http://127.0.0.1:7878/api/ timeout=120
+ProxyPassReverseCookiePath / /k8s/
+<Directory /var/www/html/k8s>
+    Header always set Content-Security-Policy "frame-ancestors 'none'"
+    Header always set X-Frame-Options DENY
+    Header always set X-Content-Type-Options nosniff
+    Header always set Cache-Control no-cache
+</Directory>
+```
+
+Leave `ProxyPreserveHost` off. Another proxy must send `Host: localhost` and the address people opened in `X-Forwarded-Host`. Use HTTPS unless everyone is on a network you trust: over plain HTTP, passwords and secrets can be read on the way. Port forwards open on the machine running kubeglass, so remote users can't reach them.
 
 ## Security
 
-- The server only listens on `127.0.0.1` and rejects requests whose `Host` isn't localhost or your `--public-url` (DNS-rebinding protection).
+- The server only listens on `127.0.0.1` and rejects requests whose `Host` isn't localhost (DNS-rebinding protection).
 - Signing in sets a JWT in an HttpOnly, SameSite=Strict cookie that lasts 12 hours. It only identifies the user; access rules are checked on the server for every request.
 - Signing out ends the session on the server, along with its logs and shells, so a copy of the cookie stops working. Changing a password signs out that user's other sessions.
-- Five wrong passwords lock a username for a minute. Behind `--public-url`, the lock applies per caller address, so make the proxy append the address it sees to `X-Forwarded-For`. Without that header everyone counts as one caller.
+- Five wrong passwords lock a username for a minute. Behind a proxy, the lock applies per caller address, which the proxy must append to `X-Forwarded-For`; Apache does. Without that header everyone counts as one caller.
 - Port forwards open at `127.0.0.1` while kubeglass runs at `localhost`, because browsers send cookies to every port of a host. Don't open a forward at the same host name as kubeglass.
 - Other pages cannot show kubeglass in a frame.
 - Cross-origin writes and WebSocket connections are rejected.

@@ -75,7 +75,7 @@ export function savedPage(userId) {
 
 // Called on sign-in, so the app opens at the first cluster and not where someone last left off.
 export function forgetPage() {
-  history.replaceState(null, '', '/');
+  history.replaceState(null, '', location.pathname);
   store('context', null);
   forgetData();
 }

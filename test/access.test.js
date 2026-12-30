@@ -44,7 +44,7 @@ const setGrants = (grants) => call(admin, 'PUT', `/users/${devId}`, { admin: fal
 before(async () => {
   cluster = await startFakeCluster(process.env.KUBECONFIG);
   const { startServer } = await import('../server/index.js');
-  app = await startServer({ port: 0, publicUrl: 'https://kube.example.com' });
+  app = await startServer({ port: 0 });
 });
 after(() => {
   app.close();
@@ -144,6 +144,29 @@ test('lists leave out what tables do not show, details keep it', async () => {
   assert.equal((await get('deployments/team-a/web')).spec.template.spec.containers[0].image, 'nginx:1.29');
   assert.deepEqual((await get('pods'))[0].spec.containers, [{ name: 'app' }]);
   assert.ok((await get('pods/team-a/web-1')).spec.containers[0].image);
+});
+
+test('a proxy can share kubeglass at any address, but other sites are refused', async () => {
+  const signInAt = (headers) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: new URL(app.url).port, path: '/api/auth/login', method: 'POST', headers: { host: '127.0.0.1', 'content-type': 'application/json', ...headers } }, (res) => resolve([res.resume().statusCode, String(res.headers['set-cookie'])]));
+    req.on('error', reject).end(JSON.stringify({ username: 'root', password: PASSWORD }));
+  });
+  for (const host of ['192.0.2.10', 'kube.example.com', '192.0.2.10:8080']) {
+    const [status, cookie] = await signInAt({ origin: `http://${host}`, 'x-forwarded-host': host });
+    assert.equal(status, 200, host);
+    assert.doesNotMatch(cookie, /Secure/, 'browsers drop such cookies over HTTP');
+  }
+  assert.match((await signInAt({ origin: 'https://kube.example.com', 'x-forwarded-host': 'kube.example.com' }))[1], /HttpOnly; Secure/);
+  const evil = 'http://evil.example';
+  assert.equal((await signInAt({ origin: evil, 'x-forwarded-host': '192.0.2.10' }))[0], 403);
+  assert.equal((await signInAt({ origin: evil, 'x-forwarded-host': 'evil.example, 192.0.2.10' }))[0], 403, 'only what the proxy added counts');
+  assert.equal((await signInAt({ origin: evil }))[0], 403);
+  assert.equal((await signInAt({ host: 'evil.example', origin: evil, 'x-forwarded-host': 'evil.example' }))[0], 403, 'DNS rebinding');
+});
+
+test('a port that was asked for is used or refused', async () => {
+  const { startServer } = await import('../server/index.js');
+  await assert.rejects(startServer({ port: Number(new URL(app.url).port), exactPort: true }), /already in use/);
 });
 
 test('connections to the cluster are reused', async () => {
