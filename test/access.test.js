@@ -180,6 +180,21 @@ test('refused logs say why', async () => {
   assert.deepEqual(await reason({ container: 'starting' }), { type: 'error', message: 'container "starting" in pod "web-1" is waiting to start: ContainerCreating' });
 });
 
+test('administrators choose the order of the clusters, for everyone', async () => {
+  const names = async (cookie = admin, url = '/contexts') => (await call(cookie, 'GET', url)).data.map((c) => c.name);
+  const put = (cookie, order) => call(cookie, 'PUT', '/clusters/order', { order });
+  assert.deepEqual(await names(), ['staging', 'production']);
+  assert.equal((await put(dev, ['production', 'staging'])).status, 403);
+  for (const bad of [undefined, 'production', ['staging', 'staging']]) assert.equal((await put(admin, bad)).status, 400);
+  assert.equal((await put(admin, ['gone', 'production'])).status, 200, 'unknown ones are ignored, missing ones come last');
+  assert.deepEqual([await names(), await names(admin, '/clusters')], [['production', 'staging'], ['production', 'staging']]);
+  assert.deepEqual(JSON.parse(query("SELECT value FROM settings WHERE key = 'clusterOrder'")[0].value), ['production', 'staging']);
+  await call(admin, 'POST', '/contexts/reload', {});
+  assert.deepEqual(await names(), ['production', 'staging'], 'also after a reload');
+  assert.deepEqual((await call(admin, 'GET', '/audit?action=cluster')).data.entries[0].changed, ['order changed']);
+  await put(admin, ['staging', 'production']);
+});
+
 test('connections to the cluster are reused', async () => {
   await call(admin, 'GET', '/resources/pods?context=staging');
   const before = cluster.connections();

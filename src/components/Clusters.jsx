@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { Pencil } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { GripVertical, Pencil } from 'lucide-react';
 import { api } from '../api.js';
 import { usePoll } from '../hooks.js';
+import { useSortableRows } from '../sortable.js';
 import { toast } from '../toast.jsx';
 import { colorFor, contextInitials, isRenamed, namesBesideFile, shortContext } from '../util.js';
 import { useSubmit } from './Auth.jsx';
@@ -11,21 +12,51 @@ import ErrorBox from './ErrorBox.jsx';
 import Field from './Field.jsx';
 
 // Admin panel tab: every cluster found in the kubeconfig files, whether kubeglass offers it, and the uploaded files.
-export default function Clusters({ confirm, onHide, onRenamed, onConfigsChanged }) {
+export default function Clusters({ confirm, onHide, onRenamed, onOrdered, onConfigsChanged }) {
   const [renaming, setRenaming] = useState(null);
   const { data, error, refresh } = usePoll(() => api('/clusters'), [], { interval: 60000 });
+  const [order, setOrder] = useState(null); // ids as just rearranged, until the server's list has caught up
+  const saving = useRef(Promise.resolve()); // one at a time, so the last order is the one that stays
+  const saves = useRef(0);
+  const ids = order || (data || []).map((c) => c.name);
+  const clusters = ids.flatMap((id) => (data || []).filter((c) => c.name === id));
+
+  const sortable = useSortableRows((from, to) => {
+    const next = ids.toSpliced(from, 1).toSpliced(to, 0, ids[from]);
+    const mine = ++saves.current;
+    setOrder(next);
+    onOrdered(next);
+    saving.current = saving.current.then(async () => {
+      try {
+        await api('/clusters/order', { method: 'PUT', body: { order: next } });
+      } catch (err) {
+        toast(err.message, 'error');
+        onOrdered(null);
+      }
+      if (mine !== saves.current) return;
+      await refresh();
+      if (mine === saves.current) setOrder(null);
+    });
+  });
+  const onGripKey = (e, id) => {
+    const by = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    sortable.move(ids.indexOf(id), ids.indexOf(id) + by);
+  };
   return (
     <section className="page clusters">
-      <p className="muted page-note">Hidden clusters are blocked for everyone, including administrators. The clusters and your kubeconfig files are not changed.</p>
+      <p className="muted page-note">Drag clusters to change their order for everyone, here and in the left bar. Hidden clusters are blocked for everyone, including administrators. The clusters and your kubeconfig files are not changed.</p>
       <ErrorBox error={error} />
       <div className="table-wrap">
         <table className="table">
           <thead><tr><th>Cluster</th><th>Server</th><th>File</th><th>In kubeglass</th><th className="actions-col" /></tr></thead>
-          <tbody>
-            {(data || []).map((c) => ({ ...c, ...namesBesideFile(c.name, c.file) })).map((c) => (
+          <tbody ref={sortable.body} onPointerDown={sortable.onPointerDown}>
+            {clusters.map((c) => ({ ...c, ...namesBesideFile(c.name, c.file) })).map((c) => (
               <tr key={c.name} className={c.hidden ? 'inactive' : ''}>
                 <td title={c.original}>
                   <span className="user-cell">
+                    <span className="grip" role="button" tabIndex={0} title="Drag to rearrange, or use the up and down arrow keys" aria-label={`Move ${c.title}`} onKeyDown={(e) => onGripKey(e, c.name)}><GripVertical size={16} /></span>
                     <span className="avatar" style={{ background: colorFor(c.name) }}>{contextInitials(c.name)}</span>
                     <span className="user-text">
                       <span className="user-name">{c.title}</span>

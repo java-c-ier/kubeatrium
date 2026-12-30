@@ -53,6 +53,14 @@ export function setClusterHidden(id, hidden) {
   saveClusters(state.clusterNames, hidden ? [...others, id] : others);
 }
 
+// The order an administrator put the clusters in, as ids. Clusters that are not in it come last.
+export const getClusterOrder = () => state.clusterOrder;
+
+export function setClusterOrder(ids) {
+  db.saveClusterOrder(ids);
+  state = { ...state, clusterOrder: ids };
+}
+
 // For clusters that were removed. A later one with the same id may be a different cluster, which nobody was given access to.
 export function forgetClusters(ids) {
   const gone = new Set(ids);
@@ -60,6 +68,7 @@ export function forgetClusters(ids) {
     saveUsers(state.users.map((u) => ({ ...u, grants: u.grants.filter((g) => !gone.has(g.context)) })));
   }
   saveClusters(Object.fromEntries(Object.entries(state.clusterNames).filter(([id]) => !gone.has(id))), state.hiddenClusters.filter((id) => !gone.has(id)));
+  setClusterOrder(state.clusterOrder.filter((id) => !gone.has(id)));
 }
 
 export const setupRequired = () => state.users.length === 0;

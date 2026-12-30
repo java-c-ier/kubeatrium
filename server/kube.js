@@ -14,6 +14,7 @@ let uploads = []; // files uploaded in kubeglass: { file, content, uploadedBy, a
 let fingerprint = '';
 let contexts = loadContexts(); // Map: context id -> { kc, name, file, uploaded, current }
 const clients = new Map();
+let order = []; // context ids in the order an administrator chose
 let hidden = new Set(); // context ids an administrator hid from kubeglass
 
 // Contexts from the main kubeconfig ($KUBECONFIG or ~/.kube/config), from every other config file in ~/.kube and from uploaded files.
@@ -104,12 +105,17 @@ export function setHiddenContexts(ids) {
   hidden = new Set(ids);
 }
 
+export function setContextOrder(ids) {
+  order = ids;
+}
+
 export const hasContext = (id) => contexts.has(id) && !hidden.has(id);
 
 export const listContexts = () => allContexts().filter((c) => !c.hidden);
 
 export function allContexts() {
-  return [...contexts].map(([id, { kc, name, file, uploaded, current }]) => {
+  const place = (id) => (order.includes(id) ? order.indexOf(id) : order.length); // the sort is stable, so others keep the order of their files
+  return [...contexts].sort(([a], [b]) => place(a) - place(b)).map(([id, { kc, name, file, uploaded, current }]) => {
     const c = kc.getContextObject(name);
     return { name: id, cluster: c.cluster, user: c.user, namespace: c.namespace || null, server: kc.getCluster(c.cluster).server, file, uploaded, current, hidden: hidden.has(id) };
   });

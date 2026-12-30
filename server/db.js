@@ -138,6 +138,9 @@ export function saveUsers(users) {
   eraseLeftovers(); // a deleted user or an old password must not stay readable in the files
 }
 export const saveClusters = (names, hidden) => transaction(() => writeClusters(names, hidden));
+export const saveClusterOrder = (ids) => transaction(() => {
+  db.prepare("INSERT OR REPLACE INTO settings VALUES ('clusterOrder', ?)").run(JSON.stringify(ids));
+});
 export const saveEndedSession = (id, expires) => transaction(() => {
   db.prepare('DELETE FROM ended_sessions WHERE expires <= ?').run(Date.now()); // their tokens have expired anyway
   writeEndedSession(id, expires);
@@ -168,6 +171,7 @@ export function loadState() {
     secret: db.prepare("SELECT value FROM settings WHERE key = 'secret'").get().value,
     users,
     clusterNames: Object.fromEntries(clusters.filter((c) => c.name !== null).map((c) => [c.context, c.name])),
+    clusterOrder: JSON.parse(db.prepare("SELECT value FROM settings WHERE key = 'clusterOrder'").get()?.value || '[]'),
     hiddenClusters: clusters.filter((c) => c.hidden).map((c) => c.context),
     endedSessions: Object.fromEntries(db.prepare('SELECT * FROM ended_sessions WHERE expires > ?').all(Date.now()).map((s) => [s.id, s.expires])),
   };

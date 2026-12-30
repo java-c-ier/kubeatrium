@@ -93,6 +93,8 @@ export default function App({ user, theme, onSession }) {
       else setLoadError(err);
     }
   }, []);
+  // Shows a new order at once. Without one, saving it failed and the real order is fetched.
+  const orderContexts = (ids) => (ids ? setContexts((list) => list && ids.flatMap((id) => list.filter((c) => c.name === id))) : loadContexts());
   const rules = JSON.stringify([user.admin, user.grants]);
   useEffect(() => forgetData, [rules]); // also when signing out
   useEffect(() => {
@@ -379,7 +381,7 @@ export default function App({ user, theme, onSession }) {
         <main className="main">
           {page === 'audit' ? topbar(ScrollText, ['Audit log']) : topbar(ShieldCheck, ['Admin panel'])}
           <div className="content">
-            {ADMIN_TABS.includes(page) && <AdminPanel tab={page} onTab={setAdminPage} onHide={hideCluster} onConfigsChanged={() => loadContexts()} me={user} contexts={contexts || []} onSession={onSession} confirm={confirm} />}
+            {ADMIN_TABS.includes(page) && <AdminPanel tab={page} onTab={setAdminPage} onHide={hideCluster} onOrdered={orderContexts} onConfigsChanged={() => loadContexts()} me={user} contexts={contexts || []} onSession={onSession} confirm={confirm} />}
             {page === 'audit' && <Audit />}
           </div>
         </main>

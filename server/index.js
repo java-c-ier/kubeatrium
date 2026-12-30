@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer } from 'ws';
 import {
-  listContexts, allContexts, hasContext, setHiddenContexts, reloadKubeconfig, reloadIfChanged, setUploads, listUploads, uploadedId, listResources, countResources, readResource, deleteResource,
+  listContexts, allContexts, hasContext, setHiddenContexts, setContextOrder, reloadKubeconfig, reloadIfChanged, setUploads, listUploads, uploadedId, listResources, countResources, readResource, deleteResource,
   editResource, planEdit, readForEdit, workloadsUsing, scaleResource, restartResource, describeError, httpError, kindDef, withoutValues,
 } from './kube.js';
 import {
@@ -14,7 +14,7 @@ import {
 } from './streams.js';
 import { currentMetrics, forgetMetrics, metricsHistory, metricsHistoryByPrefix } from './metrics.js';
 import {
-  SESSION_SECONDS, getHiddenClusters, setClusterHidden, getClusterNames, setClusterName, forgetClusters, setupRequired, activeUser, listUsers, publicUser, issueToken, sessionFromToken, sessionUser, endSession, login, callerAddress,
+  SESSION_SECONDS, getHiddenClusters, setClusterHidden, getClusterNames, setClusterName, getClusterOrder, setClusterOrder, forgetClusters, setupRequired, activeUser, listUsers, publicUser, issueToken, sessionFromToken, sessionUser, endSession, login, callerAddress,
   createUser, createFirstAdmin, updateUser, changePassword, deleteUser, requireName, requireNamespace,
 } from './auth.js';
 import { deleteConfig, loadConfigs, saveConfig } from './db.js';
@@ -40,6 +40,7 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
  */
 export async function startServer({ port, dev = false, exactPort = false } = {}) {
   setHiddenContexts(getHiddenClusters());
+  setContextOrder(getClusterOrder());
   setUploads(loadConfigs());
   const setupToken = randomBytes(24).toString('hex');
   const app = express();
@@ -168,6 +169,7 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
     setUploads(loadConfigs());
     if (gone.length) forgetClusters(gone);
     setHiddenContexts(getHiddenClusters());
+    setContextOrder(getClusterOrder());
     for (const c of before) forgetMetrics(c.name);
     endRevokedAccess();
   }
@@ -186,6 +188,20 @@ export async function startServer({ port, dev = false, exactPort = false } = {})
       setHiddenContexts(getHiddenClusters());
       endRevokedAccess();
     }
+    return { ok: true };
+  }));
+
+  // For everyone, wherever clusters are listed. Someone signing in starts at the first one they may use.
+  api.put('/clusters/order', requireAdmin, handle(async (req) => {
+    const ids = allContexts().map((c) => c.name);
+    const wanted = req.body?.order;
+    if (!Array.isArray(wanted) || new Set(wanted).size !== wanted.length) throw httpError(400, 'The new order could not be read. Reload the page and try again.');
+    const known = wanted.filter((id) => ids.includes(id)); // one may have been removed meanwhile
+    await audited({ user: req.user.username, action: 'cluster', changed: ['order changed'] }, async () => {
+      // Clusters whose file is broken at the moment keep a place too.
+      setClusterOrder([...new Set([...known, ...ids, ...getClusterOrder()])]);
+      setContextOrder(getClusterOrder());
+    });
     return { ok: true };
   }));
 

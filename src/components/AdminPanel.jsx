@@ -12,7 +12,7 @@ const TABS = [
 ];
 export const ADMIN_TABS = TABS.map((t) => t.id);
 
-export default function AdminPanel({ tab, onTab, me, contexts, confirm, onSession, onHide, onConfigsChanged }) {
+export default function AdminPanel({ tab, onTab, me, contexts, confirm, onSession, onHide, onOrdered, onConfigsChanged }) {
   // Access stays mounted once opened, so looking at another tab does not lose unsaved rules.
   const [seen, setSeen] = useState(tab === 'access');
   if (tab === 'access' && !seen) setSeen(true);
@@ -51,7 +51,7 @@ export default function AdminPanel({ tab, onTab, me, contexts, confirm, onSessio
       </nav>
       {tab === 'users' && <div className="admin-tab"><Users {...shared} onAccess={(userId) => open('access', userId)} /></div>}
       {(tab === 'access' || seen) && <div className="admin-tab" hidden={tab !== 'access'}><Access {...shared} active={tab === 'access'} userId={accessUser} contexts={contexts} /></div>}
-      {tab === 'clusters' && <div className="admin-tab"><Clusters confirm={confirm} onHide={onHide} onRenamed={onSession} onConfigsChanged={configsChanged} /></div>}
+      {tab === 'clusters' && <div className="admin-tab"><Clusters confirm={confirm} onHide={onHide} onRenamed={onSession} onOrdered={onOrdered} onConfigsChanged={configsChanged} /></div>}
     </section>
   );
 }

@@ -69,7 +69,7 @@ export default function ConfigFiles({ confirm, onChanged }) {
     <section
       className={`config-files ${over ? 'over' : ''}`}
       aria-label="Uploaded config files"
-      onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+      onDragOver={(e) => { if (!e.dataTransfer.types.includes('Files')) return; e.preventDefault(); setOver(true); }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(false); }}
       onDrop={(e) => { e.preventDefault(); setOver(false); if (!busy) upload([...e.dataTransfer.files]); }}
     >
